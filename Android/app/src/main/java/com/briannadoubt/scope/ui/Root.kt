@@ -1,0 +1,190 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.briannadoubt.scope.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.ViewKanban
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.briannadoubt.scope.net.Pairing
+import com.briannadoubt.scope.store.AppStore
+import com.briannadoubt.scope.store.KeyValues
+import com.briannadoubt.scope.ui.board.BoardScreen
+import com.briannadoubt.scope.ui.connect.ConnectScreen
+import com.briannadoubt.scope.ui.graph.GraphScreen
+import kotlinx.coroutines.launch
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Board("Board", Icons.Outlined.ViewKanban),
+    Graph("Graph", Icons.Outlined.AccountTree),
+    Overview("Overview", Icons.Outlined.Description),
+    History("History", Icons.Outlined.History),
+    Settings("Settings", Icons.Outlined.Settings),
+}
+
+@Composable
+fun ScopeRoot(store: AppStore, pairing: Pairing, preferences: KeyValues) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        when {
+            !store.isReady -> Unit
+            store.client == null -> ConnectScreen(store, pairing)
+            else -> Tabs(store, preferences)
+        }
+    }
+}
+
+@Composable
+private fun Tabs(store: AppStore, preferences: KeyValues) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Board) }
+    val saved = rememberSaveableStateHolder()
+    val offline = store.offlineMessage()
+    Column(Modifier.fillMaxSize()) {
+        // The banner takes its own space, so it never covers a title.
+        AnimatedVisibility(offline != null, enter = expandVertically(), exit = shrinkVertically()) {
+            OfflineBanner(remember { mutableStateOf("") }.apply { offline?.let { value = it } }.value)
+        }
+        val insets = if (offline != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier
+        Box(Modifier.weight(1f).then(insets)) {
+            NavigationSuiteScaffold(
+                navigationSuiteItems = {
+                    Tab.entries.forEach { item ->
+                        item(
+                            selected = tab == item, onClick = { tab = item },
+                            icon = { Icon(item.icon, null) }, label = { Text(item.label, maxLines = 1) },
+                        )
+                    }
+                },
+            ) {
+                saved.SaveableStateProvider(tab) {
+                    when (tab) {
+                        Tab.Board -> BoardScreen(store)
+                        Tab.Graph -> GraphScreen(store, preferences)
+                        Tab.Overview -> OverviewScreen(store)
+                        Tab.History -> HistoryScreen(store)
+                        Tab.Settings -> SettingsScreen(store)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun AppStore.offlineMessage(): String? {
+    val saved = savedCopyDate
+    return when {
+        isOnline -> error?.takeIf { saved != null }
+        saved == null -> "Offline. Reconnecting…"
+        else -> "Offline. Read-only copy from ${saved.shortText()}."
+    }
+}
+
+@Composable
+private fun OfflineBanner(message: String) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF9A4A00)).windowInsetsPadding(WindowInsets.statusBars)
+            .padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.WifiOff, null, Modifier.size(18.dp), Color.White)
+        Text(message, color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** Shows which board is open and where it is kept, and switches between boards. */
+@Composable
+fun BoardMenu(store: AppStore) {
+    var open by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val board = store.selected
+    Box {
+        TextButton({ open = true }, Modifier.semantics { contentDescription = "Switch board" }) {
+            if (board != null) {
+                BoardPlaceIcon(store.isOnlineBoard(board))
+                board.key?.takeIf { it.isNotEmpty() }?.let { Tag(it, Modifier.padding(start = 8.dp), mono = true) }
+            }
+            Text(
+                board?.displayName ?: "Choose a board", Modifier.padding(horizontal = 8.dp).weight(1f, fill = false),
+                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Outlined.UnfoldMore, null, Modifier.size(18.dp))
+        }
+        DropdownMenu(open, { open = false }, Modifier.selectableGroup()) {
+            val (online, local) = store.workspaces.partition(store::isOnlineBoard)
+            listOf("Online" to online, "On the hub's computer" to local).filter { it.second.isNotEmpty() }.forEach { (title, boards) ->
+                Text(
+                    title, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                boards.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(item.displayName) },
+                        leadingIcon = { BoardPlaceIcon(store.isOnlineBoard(item)) },
+                        trailingIcon = { if (item.id == board?.id) Icon(Icons.Outlined.Check, "Open now") },
+                        onClick = { open = false; scope.launch { store.select(item) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoardPlaceIcon(online: Boolean) = Icon(
+    if (online) Icons.Outlined.Cloud else Icons.Outlined.Computer,
+    if (online) "Online board" else "Board on the hub's computer",
+    Modifier.size(18.dp),
+)
