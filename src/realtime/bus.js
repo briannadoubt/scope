@@ -48,6 +48,8 @@ export function channelFor(topic) {
   return `scope_rt_${h}`;
 }
 
+const RESUMED = Symbol('resumed');
+
 /**
  * Postgres LISTEN/NOTIFY bus.
  *
@@ -72,36 +74,67 @@ export function makePgBus({ pool, connect } = {}) {
   // subscriber for a channel goes away.
   const channelRefs = new Map();
 
-  async function getListenClient() {
-    if (listenClient) return listenClient;
-    if (connecting) return connecting;
-    connecting = (async () => {
-      let client;
-      if (connect) {
-        client = await connect();
-      } else {
-        const pg = (await import('pg')).default;
-        // Reuse the pool's connection string; the dedicated client lives outside
-        // the pool because LISTEN is connection-scoped.
-        client = new pg.Client({ connectionString: pool.options?.connectionString });
-        await client.connect();
-      }
-      client.on('notification', (msg) => {
-        // msg.channel is the hashed channel; msg.payload is our JSON envelope.
-        let env;
-        try { env = JSON.parse(msg.payload); }
-        catch { env = { topic: null, payload: msg.payload }; }
-        local.emit(msg.channel, env);
-      });
-      // If the dedicated connection drops, surface it: a dead LISTEN means this
-      // node is silently missing fan-out. healthz.js polls liveness; here we
-      // just reset so the next subscribe reconnects and re-LISTENs.
-      client.on('error', () => { listenClient = null; });
-      listenClient = client;
-      connecting = null;
-      return client;
-    })();
+  function getListenClient() {
+    if (listenClient) return Promise.resolve(listenClient);
+    connecting ??= openListenClient().finally(() => { connecting = null; });
     return connecting;
+  }
+
+  async function openListenClient() {
+    let client;
+    if (connect) {
+      client = await connect();
+    } else {
+      const pg = (await import('pg')).default;
+      // Reuse the pool's connection string; the dedicated client lives outside
+      // the pool because LISTEN is connection-scoped.
+      client = new pg.Client({ connectionString: pool.options?.connectionString });
+      // Listening before connecting: a drop at any point must not go unhandled.
+      client.on('error', () => dropped(client));
+      await client.connect();
+    }
+    client.on('notification', (msg) => {
+      // msg.channel is the hashed channel; msg.payload is our JSON envelope.
+      let env;
+      try { env = JSON.parse(msg.payload); }
+      catch { env = { topic: null, payload: msg.payload }; }
+      local.emit(msg.channel, env);
+    });
+    if (connect) client.on('error', () => dropped(client));
+    client.on('end', () => dropped(client));
+    // After a drop, take up every channel that still has subscribers.
+    try {
+      for (const channel of channelRefs.keys()) await client.query(`LISTEN "${channel}"`);
+    } catch (err) {
+      client.end().catch(() => {});
+      throw err;
+    }
+    if (closed) { await client.end().catch(() => {}); throw new Error('bus is closed'); }
+    listenClient = client;
+    return client;
+  }
+
+  /** The LISTEN connection is gone (a database restart or failover). Open
+   * boards still depend on it, so keep trying until it is back. */
+  function dropped(client) {
+    if (listenClient !== client) return;
+    listenClient = null;
+    retry(0);
+  }
+
+  function retry(attempt) {
+    if (closed || !channelRefs.size) return;
+    const wait = Math.min(250 * 2 ** attempt, 10_000);
+    setTimeout(async () => {
+      if (closed || !channelRefs.size) return;
+      try {
+        await getListenClient();
+        // Changes announced while disconnected were missed: have everyone look.
+        local.emit(RESUMED);
+      } catch {
+        retry(attempt + 1);
+      }
+    }, wait).unref?.();
   }
 
   return {
@@ -122,8 +155,10 @@ export function makePgBus({ pool, connect } = {}) {
     /**
      * Subscribe `cb` to `topic` on this node. Returns an async unsubscribe.
      * `cb` receives the original `payload` (unwrapped) for matching topics.
+     * `onResume` runs when a dropped connection is back and messages may have
+     * been missed.
      */
-    async subscribe(topic, cb) {
+    async subscribe(topic, cb, { onResume } = {}) {
       if (closed) throw new Error('bus is closed');
       const channel = channelFor(topic);
       const handler = (env) => {
@@ -133,17 +168,28 @@ export function makePgBus({ pool, connect } = {}) {
         cb(env.payload);
       };
       local.on(channel, handler);
+      if (onResume) local.on(RESUMED, onResume);
+      const release = () => {
+        local.off(channel, handler);
+        if (onResume) local.off(RESUMED, onResume);
+      };
 
-      const refs = channelRefs.get(channel) || 0;
-      if (refs === 0) {
+      channelRefs.set(channel, (channelRefs.get(channel) || 0) + 1);
+      try {
+        // Every time, not just for the first subscriber: LISTEN is idempotent,
+        // and a second one must not return before the first one's has finished.
         const client = await getListenClient();
         // Channel name is a hash of our own making (safe chars); quote defensively.
         await client.query(`LISTEN "${channel}"`);
+      } catch (err) {
+        release();
+        const n = channelRefs.get(channel) - 1;
+        if (n > 0) channelRefs.set(channel, n); else channelRefs.delete(channel);
+        throw err;
       }
-      channelRefs.set(channel, refs + 1);
 
       return async function unsubscribe() {
-        local.off(channel, handler);
+        release();
         const n = (channelRefs.get(channel) || 1) - 1;
         if (n <= 0) {
           channelRefs.delete(channel);

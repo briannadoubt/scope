@@ -32,6 +32,9 @@ export function getPool() {
   const url = pgUrl();
   if (!url) throw new Error('Postgres not configured: set SCOPE_PG_URL or DATABASE_URL');
   pool = new pg.Pool({ connectionString: url, max: 10 });
+  // The database closed an idle connection (a restart or failover). The pool
+  // replaces it; without a listener, Node would exit instead.
+  pool.on('error', (err) => console.error(`[pg] idle connection lost: ${err.message}`));
   return pool;
 }
 

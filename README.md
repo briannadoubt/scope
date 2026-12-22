@@ -5,8 +5,8 @@ agents and humans can plan and track work without leaving the command line.
 
 Ships as a **CLI**, a **GitHub-Projects-style web UI**, and a **hub daemon**
 (`scope serve`) that fans changes out to every viewer over SSE. Everything
-lives in a `.scope/` directory in your repo (SQLite, WAL mode), so it works
-offline, syncs through git if you want, and needs no external service.
+works offline on your computer with no account. When you want to share a board
+or reach it from anywhere, put it online instead.
 
 ```
 brew install briannadoubt/tap/scope     # macOS / Linuxbrew
@@ -20,13 +20,15 @@ npx scope-kanban --help                 # one-shot, no install
 cd ~/my-app
 scope init                               # prompts for workspace key + name on a TTY
 scope workspace set --key MA --name "My App" --description "Short blurb"
-scope auth login                         # browser-approved login for Scope Cloud
-scope connect                            # creates/joins a hosted project and syncs
 scope ticket create "Auth refactor" -t epic -p high
 scope ticket create "OAuth login"   -t story --parent MA-1
 scope serve                              # → https://localhost:4321 (also https://scope.local:4321)
 scope ca trust                           # one-time: trust the local CA so browsers stop warning
 ```
+
+That board stays on your computer. For one that is shared and reachable from
+anywhere, run `scope auth login` and `scope init --online` instead. See
+[Local and online boards](#local-and-online-boards).
 
 `scope init` accepts `--key MA --name "My App"` if you want to skip the prompts
 (e.g. from another agent or a non-interactive shell). New workspaces keep their
@@ -84,8 +86,7 @@ trusted by the keychain.
   with it. First one to start binds the port; the rest idle with a watchdog
   that promotes a survivor if the hub-owning process dies. Concurrent Claude
   Code sessions / previews / repos all converge on the same UI, no port flags
-  required. Each repo keeps its own `.scope/scope.db` (so it travels with
-  `git clone`).
+  required. Each repo keeps its own board.
 - **iOS app** — SwiftUI client that discovers the hub over Bonjour, pairs via
   mTLS, and renders the same board + ticket detail + live updates. Lives in
   `App/` in this repo.
@@ -172,6 +173,32 @@ Everything else under `src/` is private, so internals can move without a
 breaking change.
 
 ## Agent integration
+
+### Claude and Codex plugin
+
+One plugin gives both hosts the Scope skills and every board command as a tool.
+In Claude Code:
+
+```
+/plugin marketplace add briannadoubt/scope
+/plugin install scope@scope
+```
+
+In Codex:
+
+```
+codex plugin marketplace add briannadoubt/scope
+codex plugin add scope@scope
+```
+
+It adds two servers. **scope** works on the current folder's board, local or
+online. **scope-online** reaches your online boards from any folder and asks you
+to sign in the first time. You choose which boards an app may use and whether it
+can only read, and can remove it under **Connected apps** in the web UI.
+
+Other MCP clients can use `scope mcp` over stdio, or `https://scope-hub.fly.dev/mcp`.
+
+### The agent protocol
 
 Scope's primary API is an executable agent protocol. Start by discovering the
 runtime contract rather than assuming statuses, fields, or features:
@@ -382,19 +409,39 @@ so Scope does not flood your codebase with event files. The repo carries a tiny
 `.scope/workspace.json` marker plus optional `.scope/remote.json`; secrets never
 go there.
 
-The normal sharing path is Scope Cloud:
+### Local and online boards
+
+Each folder uses one board, and that board is one of two kinds:
+
+| | Local board | Online board |
+|---|---|---|
+| Kept | On this computer | On Scope Cloud, or your own hub |
+| Works offline | Yes | The iOS app shows a read-only copy; everything else needs a connection |
+| Shared with other people | Through git, if you turn that on | Yes, with owners, members and viewers |
+| Sign-in | None | `scope auth login` |
+
+Every command, the web UI and the agent tools work the same on both.
 
 ```bash
-scope auth login          # stores a machine-local credential
-scope connect             # defaults to https://scope-hub.fly.dev
-scope remote show         # explains cloud target, auth, and local storage
+scope init                    # a new local board
+scope auth login              # once per computer, for online boards
+scope init --online           # a new online board
+scope connect --online        # use an existing online board in this folder
+scope move online             # turn this folder's local board into an online one
+scope move local              # and back
+scope remote show             # which kind this folder uses
 ```
 
-If you see two boards with the same name, check the subtitle in the board
-switcher. A **local workspace** is the editable repo marker on this machine; a
-**cloud project** is the hosted copy that remote clients and the iOS app read.
-`scope remote show` tells you whether the local workspace is bound to that cloud
-project.
+An online board has one copy, so there is nothing to sync: a change is saved
+before the command reports success. `scope move` copies the board, checks the
+copy, and only then switches. It never deletes the original.
+
+**Two-way sync** (`scope connect` without `--online`, then `scope sync`) keeps a
+local copy and an online copy and merges them. It still works, but an online
+board is simpler and is what we recommend.
+
+Everyone who uses an online board from a folder needs this version of Scope or
+later. Older versions ignore the setting and treat the folder as two-way sync.
 
 Git-carried events remain available as an advanced mode:
 
@@ -453,7 +500,10 @@ for the format and conflict semantics.
 | `scope serve [-p <port>]` | Run the hub (auto-attaches to a running hub if one exists). |
 | `scope preview --port <N>` | Run a per-pane proxy to the hub. For Claude Code's `.claude/launch.json` — each pane uses a unique port so `preview_start` doesn't make panes stop each other. |
 | `scope auth login [--remote <url>]` | Browser-approved hosted login for this machine. Stores the key outside the repo so future syncs just work. |
-| `scope connect [--new NAME\|--project ID]` | Connect the workspace to Scope Cloud by default, write safe `.scope/remote.json`, and run the first sync. |
+| `scope init --online` / `scope connect --online` | Create an online board / use an existing one in this folder. |
+| `scope move online` / `scope move local` | Move this folder's board between this computer and online. |
+| `scope mcp` | The MCP server that agent plugins start. |
+| `scope connect [--new NAME\|--project ID]` | Set up two-way sync with Scope Cloud and run the first sync. |
 | `scope events status / move-to-local / move-to-git` | Inspect or migrate event storage between quiet local mode and git-events mode. |
 | `scope ca fingerprint / trust / untrust / path` | Manage the local certificate authority. |
 | `scope pair` | Pair a new native client (prints a one-time 6-digit code). |

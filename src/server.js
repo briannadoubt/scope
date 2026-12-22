@@ -21,6 +21,7 @@ import { bus, wsContext, emitChange } from './events.js';
 import { readAllEvents, appendEvent, eventsDirForDb } from './event-store.js';
 import { replayInto } from './replay.js';
 import { setMeta } from './db.js';
+import { healthzHandler } from './observability/healthz.js';
 import { EVENT_FORMAT_VERSION, validateEvent } from './event-schema.js';
 import {
   getWorkspace,
@@ -339,7 +340,11 @@ export async function startServer({
 
   // Unauthenticated liveness probe for the platform load balancer (SCP-155/161).
   // Mounted BEFORE auth so health checks need no credentials.
+  // It says only that this process answers: Fly takes the machine out of service
+  // when it fails, which would not help with a database problem.
   app.get('/healthz', (_req, res) => res.json({ status: 'ok' }));
+  // Whether boards can be served, database included. Monitoring and deploys use it.
+  app.get('/readyz', healthzHandler({ version: PKG.version }));
 
   // --- Auth gate -----------------------------------------------------------
   // Three layers, increasing capability:
@@ -680,7 +685,7 @@ export async function startServer({
       try {
         off = await pgBus.subscribe(topicForTenant(req.tenantId), (payload) => {
           emitChange({ type: 'sync.applied', workspace: payload?.tenant || req.tenantId });
-        });
+        }, { onResume: () => emitChange({ type: 'sync.applied', workspace: req.tenantId }) });
       } catch { /* single-node still works via the in-process bus */ }
       // Presence (SCP-225): track who's connected to this board (this node) and
       // nudge viewers to refresh the roster on join/leave.

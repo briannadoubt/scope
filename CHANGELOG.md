@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Added
+
+- **Online boards.** A folder's board is now either local or online. Use
+  `scope init --online`, `scope connect --online`, or `scope move online|local`.
+  Commands, the web UI and agent tools work the same on both.
+- **One plugin for Claude and Codex**, with every CLI board command available as
+  a tool. `scope mcp` serves the current folder's board.
+- **Online agent access at `/mcp`** on the hosted hub. Apps sign in with your
+  approval, can be limited to one board or to reading, and can be disconnected.
+- **iOS:** the last loaded board stays readable offline. Online boards are labeled.
+- **Hosting:** `/readyz` reports whether the hub's database works. Nightly
+  backups that are restored and checked, and alerts for a failed deploy or a hub
+  that is down. Both are off until set up; see `docs/deploy.md`.
+
+### Changed
+
+- The hosted hub saves each change before confirming it, and only one agent can
+  claim a ticket even with several hubs running.
+- Two-way sync prints a notice suggesting an online board. It still works.
+- Everyone sharing a folder that uses an online board needs this version. Older
+  versions ignore the setting and treat the folder as two-way sync.
+
+### Fixed
+
+- The plugin's MCP server used message framing that standard clients can't read.
+- **iOS security:** the app accepted any certificate, including from hubs on the
+  internet, which could expose an API key. Only local-network hubs may now use
+  an unverified one.
+- iOS live updates never arrived.
+- The hosted hub exited when its database dropped an idle connection.
+- Rebuilding the local cache no longer shifts ticket times by a millisecond.
+
 ## 0.10.0
 
 ### Added

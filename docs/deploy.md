@@ -21,11 +21,12 @@ Covers: SCP-151 (deploy), SCP-153 (CI/CD), SCP-154 (backup/DR), SCP-155
 | `Dockerfile` | Multi-stage image; builds the `better-sqlite3` native addon, ships a slim runtime. |
 | `.dockerignore` | Keeps host `node_modules`/state/secrets out of the build context. |
 | `fly.toml` | Single instance, persistent volume for `/data/.scope`, SSE-safe proxy timeouts, `/healthz` check. |
-| `.github/workflows/deploy.yml` | Builds + `fly deploy` on push to `main` (gated behind CI) or a `deploy-*` tag. |
-| `scripts/backup-eventlog.sh` | Nightly `pg_dump` of the `events` table → optional versioned S3/R2. |
-| `scripts/restore-eventlog.sh` | Restore the log into a fresh DB; the hub replays it into a clean cache. |
+| `.github/workflows/deploy.yml` | Deploys after a release or by hand, then checks the new version is serving boards. |
+| `.github/workflows/hub-backup.yml` | Nightly backup, restored into an empty database and checked every time. |
+| `.github/workflows/hub-health.yml` | Checks the hub every 15 minutes and opens an issue when it is down. |
+| `scripts/backup-hub.sh` / `scripts/restore-hub.sh` | Back up the whole hub database / load it into a new one and check it. |
 | `src/observability/logging.js` | Zero-dep JSON structured logger + request-logging middleware. |
-| `src/observability/healthz.js` | `/healthz` handler; readiness pings Postgres, liveness otherwise. |
+| `src/observability/healthz.js` | `/readyz` handler: whether boards can be served, database included. |
 
 ---
 
@@ -72,7 +73,7 @@ Covers: SCP-151 (deploy), SCP-153 (CI/CD), SCP-154 (backup/DR), SCP-155
 
 6. **Smoke test:**
    ```sh
-   curl -fsS https://scope.example.com/healthz            # {"status":"ok","db":"ok",...}
+   curl -fsS https://scope.example.com/readyz             # {"status":"ok","db":"ok",...}
    curl -fsS -H "Authorization: Bearer $SCOPE_TOKEN" \
         https://scope.example.com/api/meta | jq .version
    # SSE survives the proxy (should stay open, emitting hello + keepalives):
@@ -85,13 +86,11 @@ Covers: SCP-151 (deploy), SCP-153 (CI/CD), SCP-154 (backup/DR), SCP-155
 
 ## CI/CD (SCP-153)
 
-`deploy.yml` is independent of `release.yml` (which ships the CLI to
-npm/Homebrew). It deploys the hub when:
+`deploy.yml` runs when `release.yml` finishes publishing a `v*.*.*` tag, or by
+hand from the Actions tab. Merging a pull request does not deploy anything.
 
-- **push to `main`** — runs only after the `CI` workflow succeeds on that commit
-  (`workflow_run` gate), and checks out the exact SHA CI validated.
-- **push of a `deploy-*` tag** — pin a specific commit: `git tag deploy-2026-06-07 && git push --tags`.
-- **manual** — "Run workflow" in the Actions tab (`workflow_dispatch`).
+It waits for the hub's health check, then for `/readyz` to answer with the new
+version. If either fails, it opens a "Hub deploy failed" issue.
 
 Required repo secret: **`FLY_API_TOKEN`** (`fly tokens create deploy -x 999999h`,
 store under Settings → Secrets → Actions).
@@ -109,60 +108,49 @@ append-only, so a rollback simply runs older code against the same log.
 
 ---
 
-## Backup & disaster recovery (SCP-154)
+## Backups
 
-**What's backed up:** only the canonical `events` table in Postgres. The SQLite
-cache and the Postgres cache tables are disposable — `replayInto` rebuilds them
-from the log, so they are intentionally *not* backed up.
+Postgres holds the only copy that counts, and the backup is the whole database.
+Boards can be rebuilt from their events, but accounts, owners, members and keys
+can't. The files on the hub's own volume are caches and aren't backed up.
 
-### Schedule the nightly backup
+Two layers:
 
-Provision a versioned bucket once (R2 or S3 with **object versioning ON** — that
-versioning is the actual DR guarantee against bad overwrites/deletes), configure
-an `rclone` remote, then run on a schedule (GitHub Actions `schedule`, a Fly
-cron machine, or any host with `pg_dump` + `rclone`):
+- **Fly volume snapshots**: daily, kept 5 days, automatic. Restoring one means
+  creating a new volume from it.
+- **`hub-backup.yml`**: nightly, to a private bucket outside the database
+  machines. Each run restores the file into an empty Postgres and checks that
+  every board has an owner and rebuilds from its events. If anything fails, it
+  opens a "Hub backup failed" issue.
+
+### Turn on backups and alerts
+
+1. Create a private bucket on any S3-compatible service. Turn on versioning, and
+   a rule that deletes files after 90 days. This repository is public, so
+   backups must never be uploaded as workflow artifacts.
+2. Create a token that can only open SSH to the database app:
+   ```sh
+   fly tokens create ssh -a scope-hub-db
+   ```
+3. In the repository's Actions settings, add the secrets `HUB_DB_SSH_TOKEN`,
+   `BACKUP_ACCESS_KEY_ID` and `BACKUP_SECRET_ACCESS_KEY`, and the variables
+   `BACKUP_BUCKET` and `BACKUP_ENDPOINT`.
+4. Deploy a version of the hub that has `/readyz`.
+5. Set the variable `HUB_OPS` to `on`, then run both workflows by hand once.
+
+GitHub turns off scheduled workflows in a public repository after 60 days
+without activity, and emails first.
+
+### Restore
 
 ```sh
-SCOPE_PG_URL="postgres://...:5432/scope?sslmode=require" \
-RCLONE_REMOTE="r2:scope-backups/eventlog" \
-./scripts/backup-eventlog.sh
+SCOPE_PG_URL="postgres://...new-empty-db..." scripts/restore-hub.sh hub.sql.gz
 ```
 
-The script `pg_dump`s `--data-only --table=events`, gzips it to a timestamped
-file, and (if `RCLONE_REMOTE` is set) uploads it. Exit code is non-zero on
-failure so the scheduler/alert catches a missed backup.
-
-### Restore drill (test this before you need it)
-
-The drill proves the **canonical log + deterministic replay** can reconstruct
-the board with zero reliance on any cache.
-
-1. **Pull a backup:**
-   ```sh
-   rclone copy r2:scope-backups/eventlog/eventlog-<stamp>.sql.gz .
-   ```
-2. **Restore into a FRESH database** (empty Postgres; the hub creates the schema
-   on boot, or run `ensureSchema` first):
-   ```sh
-   SCOPE_PG_URL="postgres://...new-empty-db..." \
-     ./scripts/restore-eventlog.sh eventlog-<stamp>.sql.gz
-   ```
-   This truncates `events`, loads the dump, and prints the row count.
-3. **Boot a hub against the restored DB with an EMPTY cache** (no
-   `/data/.scope`) so it replays the log from scratch:
-   ```sh
-   rm -rf /tmp/restore-cache && mkdir -p /tmp/restore-cache/.scope
-   SCOPE_PG_URL="postgres://...new-empty-db..." SCOPE_DIR=/tmp/restore-cache/.scope \
-     node bin/scope.js serve --port 8099 --no-open
-   ```
-4. **Verify the board matches** the source: compare ticket counts / board state
-   against the live hub (or a known-good snapshot):
-   ```sh
-   curl -fsS -H "Authorization: Bearer $SCOPE_TOKEN" \
-     http://localhost:8099/api/board | jq '[.buckets[]|length]|add'
-   ```
-   A matching total (and spot-checked ticket fields) confirms the log replays to
-   the same state. Record the drill result; re-run quarterly.
+It refuses a database that already has tables, loads everything or nothing, and
+runs the same check as the nightly job. Then point the hub at the new database
+with `fly secrets set DATABASE_URL=... -a scope-hub`. The hub rebuilds its caches
+by itself. Changes made after the backup are lost.
 
 ---
 
@@ -172,14 +160,35 @@ the board with zero reliance on any cache.
   stdout/stderr. Fly captures these automatically (`fly logs`). `LOG_LEVEL`
   (env, default `info`) gates verbosity. Optional upgrade to `pino` documented
   in that file's header.
-- **Health:** `/healthz` (unauthenticated). Returns `200 {status:"ok"}` when
-  Postgres is reachable (or not configured), `503` when the DB is unreachable.
-  `fly.toml` polls it; the SQLite cache is excluded from readiness on purpose.
-- **Alerting hookup:** point an external uptime monitor (Better Stack /
-  UptimeRobot / Pingdom) at `https://scope.example.com/healthz` with a 1-minute
-  interval and alert on non-200 or the JSON `status != "ok"`. Optionally forward
-  Fly's native metrics/alerts (`fly checks list`) to a notification channel.
-  Production tracing/metrics across nodes is deferred to SCP-125.
+- **`/healthz`** (no sign-in): the process answers. Fly polls it. It leaves the
+  database out on purpose: Fly takes the only machine out of service when it
+  fails, which would not help with a database problem.
+- **`/readyz`** (no sign-in): 200 when boards can be served, 503 when the
+  database can't be reached.
+- **Alerts:** `hub-health.yml` checks `/readyz` every 15 minutes, opens one issue
+  when it is down and closes it when it is back. GitHub can start scheduled runs
+  late. For faster alerts, point an uptime service at `/readyz` as well.
+
+---
+
+## Cost and size
+
+Checked 2026-12-21 against [Fly's prices](https://docs.fly.io/about/pricing):
+
+| Part | Monthly |
+| --- | --- |
+| Hub: one shared-cpu-1x, 512 MB | $3.69 |
+| Database: three shared-cpu-1x, 256 MB | $6.57 |
+| Four 1 GB volumes | $0.60 |
+| **Total** | **$10.86** |
+
+Traffic out is $0.02 per GB, and the first 10 GB of snapshots are free.
+
+**Keep this size for now.** The hub must stay at one machine. The database could
+drop from three machines to one and save about $5 a month, but then a single
+machine failure would take every online board down until someone restored it.
+Raise the database to 512 MB, or the volumes past 1 GB, when either is more than
+70% full.
 
 ---
 
@@ -187,12 +196,13 @@ the board with zero reliance on any cache.
 
 | Name | Where | Purpose |
 | --- | --- | --- |
-| `SCOPE_PG_URL` (or `DATABASE_URL`) | Fly secret | Canonical Postgres event log + cache. Required for the hosted path; `/healthz` readiness probes it. |
+| `SCOPE_PG_URL` (or `DATABASE_URL`) | Fly secret | Canonical Postgres event log + cache. Required for the hosted path; `/readyz` probes it. |
 | `SCOPE_TOKEN` | Fly secret | Bearer token clients use (interim, before multi-tenant auth is enabled). |
 | `SCOPE_JWT_SECRET` | Fly secret | HS256 signing key for session access tokens (≥16 chars; use 48+ hex). One of the three switches that enable multi-tenant auth. |
 | `SCOPE_GITHUB_CLIENT_ID` / `SCOPE_GITHUB_CLIENT_SECRET` / `SCOPE_GITHUB_REDIRECT` | Fly secret | GitHub OAuth app for human sign-in. Redirect = `https://<app>.fly.dev/auth/callback`. |
 | `FLY_API_TOKEN` | GitHub Actions secret | Lets `deploy.yml` run `fly deploy`. |
-| `RCLONE_REMOTE` + rclone config | backup host/CI | Off-host upload target for `backup-eventlog.sh` (versioned bucket). |
+| `HUB_DB_SSH_TOKEN`, `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | GitHub Actions secrets | Nightly backup. |
+| `HUB_OPS`, `BACKUP_BUCKET`, `BACKUP_ENDPOINT` | GitHub Actions variables | Turn on backups and alerts, and where backups go. |
 | `LOG_LEVEL` | Fly env (optional) | `debug`/`info`/`warn`/`error`; default `info`. |
 | `SCOPE_DIR` | Fly env | Path for the disposable SQLite cache on the volume (`/data/.scope`). |
 | `PORT` / `HOST` | Fly env | Internal bind port and `0.0.0.0` host (see integration notes). |

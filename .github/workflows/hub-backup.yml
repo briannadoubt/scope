@@ -1,0 +1,82 @@
+# Nightly backup of the hosted hub, restored and checked every time.
+#
+# Off until the repository variable HUB_OPS is "on". Needs (see docs/deploy.md):
+#   secret HUB_DB_SSH_TOKEN                          SSH-only token for the database app
+#   secrets BACKUP_ACCESS_KEY_ID, BACKUP_SECRET_ACCESS_KEY
+#   variables BACKUP_BUCKET, BACKUP_ENDPOINT         private S3-compatible bucket
+#
+# This repository is public: never upload a backup as a workflow artifact.
+name: Hub backup
+
+on:
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: hub-backup
+
+jobs:
+  backup:
+    if: vars.HUB_OPS == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: scope
+          POSTGRES_PASSWORD: scope
+          POSTGRES_DB: restored
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U scope -d restored"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Back up
+        env:
+          FLY_API_TOKEN: ${{ secrets.HUB_DB_SSH_TOKEN }}
+          HUB_DB_APP: scope-hub-db
+        run: scripts/backup-hub.sh "$RUNNER_TEMP/hub.sql.gz"
+
+      # Upload before checking, so a failed check still leaves the file to look at.
+      - name: Upload
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
+          AWS_REGION: auto
+          BUCKET: ${{ vars.BACKUP_BUCKET }}
+          ENDPOINT: ${{ vars.BACKUP_ENDPOINT }}
+        run: aws s3 cp "$RUNNER_TEMP/hub.sql.gz" "s3://$BUCKET/hub/$(date -u +%Y-%m-%dT%H%M%SZ).sql.gz" --endpoint-url "$ENDPOINT" --only-show-errors
+
+      - name: Restore it into an empty database and check it
+        env:
+          SCOPE_PG_URL: postgres://scope:scope@localhost:5432/restored
+        run: scripts/restore-hub.sh "$RUNNER_TEMP/hub.sql.gz"
+
+      - name: Alert
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            scripts/hub-alert.sh close "Hub backup failed"
+          else
+            scripts/hub-alert.sh open "Hub backup failed" "Last night's backup of the hosted hub failed or did not restore."
+          fi
