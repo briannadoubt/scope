@@ -1,0 +1,12 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+
+# This repository is public. Signing keys and passwords never belong in it.
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
