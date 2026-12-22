@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -58,10 +59,10 @@ import com.briannadoubt.scope.ui.Section
 import com.briannadoubt.scope.ui.Tag
 import com.briannadoubt.scope.ui.dateText
 import com.briannadoubt.scope.ui.markdown.Markdown
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
-/** What the edit form holds. Remembers how the ticket looked when editing began, so only real changes are sent. */
+/** What the edit form holds. */
+@Serializable
 data class Draft(
     val title: String,
     val status: String,
@@ -79,70 +80,39 @@ data class Draft(
         assignee = assignee.trim().takeIf { it != start.assignee },
         description = description.takeIf { it != start.description },
     )
-
-    companion object {
-        val saver = listSaver<Draft?, String>(
-            save = { it?.run { listOf(title, status, priority.name, assignee, description) }.orEmpty() },
-            restore = { if (it.isEmpty()) null else Draft(it[0], it[1], TicketPriority.valueOf(it[2]), it[3], it[4]) },
-        )
-    }
 }
 
 @Composable
 fun TicketDetail(store: AppStore, open: OpenTicket, ticket: Ticket, beside: Boolean) {
-    val scope = rememberCoroutineScope()
-    var start by rememberSaveable(stateSaver = Draft.saver) { mutableStateOf(null) }
-    var draft by rememberSaveable(stateSaver = Draft.saver) { mutableStateOf(null) }
-    var isWorking by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var isDeleting by remember { mutableStateOf(false) }
-    val editing = draft
-    SideEffect { open.hasEdits = editing != null && editing != start }
-
-    fun change(work: suspend () -> Unit) {
-        isWorking = true
-        problem = null
-        scope.launch {
-            try {
-                work()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                problem = e.userMessage
-            } finally {
-                isWorking = false
-            }
-        }
-    }
+    val task = store.task("change ${store.selected?.id} ${ticket.id}")
+    var isDeleting by rememberSaveable { mutableStateOf(false) }
+    val editing = open.draft
+    val isWorking = task.isRunning
 
     fun stopEditing() {
-        draft = null
-        start = null
+        task.clear()
+        open.stopEditing()
     }
 
-    BackHandler(editing != null && editing == start && !isWorking) { stopEditing() }
+    LaunchedEffect(task.isDone) { if (task.isDone) stopEditing() }
+    BackHandler(editing != null && !open.hasEdits && !isWorking) { stopEditing() }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(ticket.id, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
-                    IconButton({ open.show(null) }) {
-                        if (beside) Icon(Icons.Outlined.Close, "Close ticket")
-                        else Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
-                    }
+                    CloseTicketButton(open, beside)
                 },
                 actions = {
                     if (isWorking) CircularProgressIndicator(Modifier.padding(end = 12.dp).size(22.dp))
                     if (editing == null) {
-                        TextButton({ Draft(ticket).let { start = it; draft = it } }, enabled = store.canEdit && !isWorking) { Text("Edit") }
+                        TextButton({ task.clear(); open.edit(ticket) }, enabled = store.canEdit && !isWorking) { Text("Edit") }
                     } else {
-                        TextButton({ problem = null; stopEditing() }, enabled = !isWorking) { Text("Cancel") }
+                        TextButton(::stopEditing, enabled = !isWorking) { Text("Cancel") }
                         TextButton(
                             onClick = {
-                                change {
-                                    val update = editing.changesFrom(start ?: Draft(ticket))
-                                    if (update != TicketUpdate()) store.updateTicket(ticket.id, update)
-                                    stopEditing()
-                                }
+                                val update = editing.changesFrom(open.start ?: Draft(ticket))
+                                task.run { if (update != TicketUpdate()) store.updateTicket(ticket.id, update) }
                             },
                             enabled = store.canEdit && !isWorking && editing.title.isNotBlank(),
                         ) { Text("Save") }
@@ -154,8 +124,8 @@ fun TicketDetail(store: AppStore, open: OpenTicket, ticket: Ticket, beside: Bool
         // Reading and editing scroll separately, so the form starts at its title.
         key(editing != null) {
             Page(Modifier.padding(padding)) {
-                problem?.let { ErrorNote(it) { problem = null } }
-                if (editing != null) EditForm(store, ticket, editing, !isWorking) { draft = it }
+                task.problem?.let { ErrorNote(it, task::clear) }
+                if (editing != null) EditForm(store, ticket, editing, !isWorking) { open.draft = it }
                 else TicketFacts(store, ticket) { isDeleting = true }
             }
         }
@@ -166,7 +136,7 @@ fun TicketDetail(store: AppStore, open: OpenTicket, ticket: Ticket, beside: Bool
         title = { Text("Delete ${ticket.id}?") },
         text = { Text("This action cannot be undone.") },
         confirmButton = {
-            TextButton({ isDeleting = false; change { store.deleteTicket(ticket.id) } }) {
+            TextButton({ isDeleting = false; task.run { store.deleteTicket(ticket.id) } }) {
                 Text("Delete", color = MaterialTheme.colorScheme.error)
             }
         },
@@ -238,38 +208,32 @@ private fun DescriptionField(value: String, enabled: Boolean, onChange: (String)
 
 @Composable
 fun NewTicketDialog(store: AppStore, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
+    val task = store.task("create")
     var title by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf(TicketType.Story) }
     var priority by rememberSaveable { mutableStateOf(TicketPriority.Medium) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    var isCreating by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    val isCreating = task.isRunning
     val ids = store.columns.map { it.id }
     val status = chosen?.takeIf { it in ids } ?: "backlog".takeIf { it in ids } ?: ids.first()
 
-    FormDialog("New ticket", { if (!isCreating) onClose() }, action = {
+    fun close() {
+        task.clear()
+        onClose()
+    }
+    LaunchedEffect(task.isDone) { if (task.isDone) close() }
+
+    FormDialog("New ticket", { if (!isCreating) close() }, action = {
         TextButton(
             onClick = {
-                isCreating = true
-                problem = null
-                scope.launch {
-                    try {
-                        store.createTicket(CreateTicket(title.trim(), type, status, priority, description.trim().ifEmpty { null }))
-                        onClose()
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        problem = e.userMessage
-                    } finally {
-                        isCreating = false
-                    }
-                }
+                val ticket = CreateTicket(title.trim(), type, status, priority, description.trim().ifEmpty { null })
+                task.run { store.createTicket(ticket) }
             },
             enabled = title.isNotBlank() && !isCreating,
         ) { Text(if (isCreating) "Creating…" else "Create") }
     }) {
-        problem?.let { ErrorNote(it) { problem = null } }
+        task.problem?.let { ErrorNote(it, task::clear) }
         TitleField(title, !isCreating) { title = it }
         Choice("Type", type, TicketType.entries, { it.label }) { type = it }
         Choice("Status", status, ids, store::statusLabel) { chosen = it }

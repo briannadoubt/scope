@@ -69,20 +69,18 @@ import com.briannadoubt.scope.ui.TicketTags
 import com.briannadoubt.scope.ui.ticket.NewTicketDialog
 import com.briannadoubt.scope.ui.ticket.OpenTicket
 import com.briannadoubt.scope.ui.ticket.TicketPanes
-import com.briannadoubt.scope.ui.ticket.rememberOpenTicket
 import com.briannadoubt.scope.ui.ticket.statusLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun BoardScreen(store: AppStore) {
-    val open = rememberOpenTicket(store)
-    TicketPanes(store, open) { Board(store, open) }
+fun BoardScreen(store: AppStore, open: OpenTicket, onSwitch: (Workspace) -> Unit) {
+    TicketPanes(store, open) { Board(store, open, onSwitch) }
 }
 
 @Composable
-private fun Board(store: AppStore, open: OpenTicket) {
+private fun Board(store: AppStore, open: OpenTicket, onSwitch: (Workspace) -> Unit) {
     var isCreating by rememberSaveable { mutableStateOf(false) }
     // Null while the search field is closed. Another board starts without a search.
     var query by rememberSaveable(store.selected?.id) { mutableStateOf<String?>(null) }
@@ -92,7 +90,7 @@ private fun Board(store: AppStore, open: OpenTicket) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { if (search == null) BoardMenu(store) else SearchField(search) { query = it } },
+                title = { if (search == null) BoardMenu(store, onSwitch) else SearchField(search) { query = it } },
                 navigationIcon = {
                     if (search != null) IconButton({ query = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Close search") }
                 },
@@ -110,12 +108,14 @@ private fun Board(store: AppStore, open: OpenTicket) {
         val error = store.error
         when {
             !search.isNullOrBlank() -> SearchResults(store, search, open, modifier)
-            board == null && error == null && store.workspaces.isEmpty() -> Loading(modifier)
-            board == null -> EmptyState(Icons.Outlined.Dashboard, "No board to show", error ?: "This hub has no boards yet. Run “scope init” in a project to make one.", modifier)
+            board == null && error == null && !store.hasLoadedWorkspaces -> Loading(modifier)
+            board == null -> EmptyState(Icons.Outlined.Dashboard, "No board to show", error ?: "This hub has no boards yet. Run “scope init” in a project to make one.", modifier) {
+                Button({ store.task("boards").run { store.loadWorkspaces() } }, enabled = !store.task("boards").isRunning) { Text("Try again") }
+            }
             store.tickets.isNotEmpty() -> BoardColumns(store, open, modifier)
             // A saved copy with nothing in it is still an empty board.
             error != null && store.savedCopyDate == null -> CantOpen(store, error, modifier)
-            store.isLoading -> Loading(modifier)
+            store.isLoading || !store.isBoardShown -> Loading(modifier)
             else -> EmptyBoard(board, store.canEdit, modifier) { isCreating = true }
         }
     }

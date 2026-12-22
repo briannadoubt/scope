@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.briannadoubt.scope.net.ClientIdentity
 import com.briannadoubt.scope.net.KeystoreIdentityStore
 import com.briannadoubt.scope.net.Pairing
 import com.briannadoubt.scope.net.discoverHubs
@@ -13,12 +14,16 @@ import com.briannadoubt.scope.store.KeystoreSecretStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.security.KeyPair
+import java.security.KeyStore
+import java.security.cert.X509Certificate
 
 /** What only a real Android system can check: the Keystore and network discovery. */
 @RunWith(AndroidJUnit4::class)
@@ -49,6 +54,33 @@ class DeviceTest {
         } finally {
             store.delete("test:1")
         }
+    }
+
+    @Test fun aNewPairingReplacesTheOldOneOnlyWhenItIsFinished() {
+        val hub = "test:2"
+        val store = KeystoreIdentityStore()
+        val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        // The Keystore gives each key a certificate of its own, which is enough here.
+        fun identity(keys: KeyPair) = keystore.aliases().toList().filter { "$hub#" in it }
+            .map { keystore.getCertificate(it) as X509Certificate }.first { it.publicKey.encoded.contentEquals(keys.public.encoded) }
+            .let { ClientIdentity(keys.private, it, it) }
+        try {
+            val first = store.createKey(hub)
+            store.save(hub, identity(first))
+            assertArrayEquals(first.public.encoded, store.load(hub)!!.certificate.publicKey.encoded)
+
+            store.createKey(hub)
+            store.discardNewKey(hub)
+            assertArrayEquals(first.public.encoded, store.load(hub)!!.certificate.publicKey.encoded)
+
+            val second = store.createKey(hub)
+            store.save(hub, identity(second))
+            assertArrayEquals(second.public.encoded, KeystoreIdentityStore().load(hub)!!.certificate.publicKey.encoded)
+        } finally {
+            store.delete(hub)
+        }
+        assertFalse(store.isPaired(hub))
+        assertTrue(keystore.aliases().toList().none { hub in it })
     }
 
     @Test fun findsAnAnnouncedHub() = runBlocking {

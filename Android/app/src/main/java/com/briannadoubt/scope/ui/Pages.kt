@@ -44,16 +44,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.briannadoubt.scope.BuildConfig
 import com.briannadoubt.scope.model.HistoryEntry
+import com.briannadoubt.scope.model.Workspace
 import com.briannadoubt.scope.net.userMessage
 import com.briannadoubt.scope.store.AppStore
 import com.briannadoubt.scope.ui.markdown.Markdown
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 @Composable
-fun OverviewScreen(store: AppStore) {
+fun OverviewScreen(store: AppStore, onSwitch: (Workspace) -> Unit) {
     LaunchedEffect(Unit) { store.loadWorkspaces() }
-    Scaffold(topBar = { TopAppBar({ BoardMenu(store) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar({ BoardMenu(store, onSwitch) }) }) { padding ->
         val board = store.selected
         if (board == null) {
             EmptyState(Icons.Outlined.Folder, "No board selected", "Choose a board from the menu above.", Modifier.padding(padding))
@@ -74,7 +74,7 @@ fun OverviewScreen(store: AppStore) {
 }
 
 @Composable
-fun HistoryScreen(store: AppStore) {
+fun HistoryScreen(store: AppStore, onSwitch: (Workspace) -> Unit) {
     var entries by remember(store.selected?.id) { mutableStateOf<List<HistoryEntry>?>(null) }
     var problem by remember(store.selected?.id) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -88,7 +88,7 @@ fun HistoryScreen(store: AppStore) {
             problem = e.userMessage
         }
     }
-    Scaffold(topBar = { TopAppBar({ BoardMenu(store) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar({ BoardMenu(store, onSwitch) }) }) { padding ->
         val modifier = Modifier.padding(padding)
         val list = entries
         val message = problem
@@ -132,8 +132,7 @@ private fun HistoryRow(entry: HistoryEntry) {
 }
 
 @Composable
-fun SettingsScreen(store: AppStore) {
-    val scope = rememberCoroutineScope()
+fun SettingsScreen(store: AppStore, hasEdits: Boolean, onSwitch: (Workspace) -> Unit) {
     var leaving by remember { mutableStateOf(false) }
     Scaffold(topBar = { TopAppBar({ Text("Settings") }) }) { padding ->
         Page(Modifier.padding(padding)) {
@@ -144,7 +143,7 @@ fun SettingsScreen(store: AppStore) {
                 store.hubMeta?.remoteSyncDescription?.let { Fact("Remote task sync", it) }
             }
             if (store.workspaces.isNotEmpty()) Section("Board") {
-                Choice("Open board", store.selected, store.workspaces, { it?.displayName ?: "None" }) { scope.launch { store.select(it) } }
+                Choice("Open board", store.selected, store.workspaces, { it?.displayName ?: "None" }) { it?.let(onSwitch) }
             }
             OutlinedButton({ leaving = true }, Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                 Text("Disconnect")
@@ -155,7 +154,10 @@ fun SettingsScreen(store: AppStore) {
     if (leaving) AlertDialog(
         onDismissRequest = { leaving = false },
         title = { Text("Disconnect from this hub?") },
-        text = { Text("This removes the saved key and the saved boards from this device. Nothing on the hub changes.") },
+        text = {
+            val edits = if (hasEdits) " Your unsaved changes to a ticket will be lost." else ""
+            Text("This removes the saved key and the saved boards from this device. Nothing on the hub changes.$edits")
+        },
         confirmButton = { TextButton({ store.disconnect() }) { Text("Disconnect") } },
         dismissButton = { TextButton({ leaving = false }) { Text("Cancel") } },
     )

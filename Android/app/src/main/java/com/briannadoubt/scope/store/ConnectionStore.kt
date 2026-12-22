@@ -20,6 +20,8 @@ data class SavedConnection(
     val workspaceId: String? = null,
     /** Set when the hub was paired: the client certificate signs in, and there is no token. */
     val pairedHubId: String? = null,
+    /** The authority that must have signed the hub's certificate, for a hub that makes its own. */
+    val caFingerprint: String? = null,
 )
 
 /** A small string store, so saving can be tested off a device. */
@@ -41,16 +43,21 @@ interface SecretStore {
 class ConnectionStore(private val values: KeyValues, private val secrets: SecretStore) {
 
     @Serializable
-    private data class Stored(val baseUrl: String, val workspaceId: String? = null, val pairedHubId: String? = null)
+    private data class Stored(
+        val baseUrl: String,
+        val workspaceId: String? = null,
+        val pairedHubId: String? = null,
+        val caFingerprint: String? = null,
+    )
 
     fun save(connection: SavedConnection) {
-        values[KEY] = HubJson.encodeToString(Stored(connection.baseUrl, connection.workspaceId, connection.pairedHubId))
+        values[KEY] = HubJson.encodeToString(Stored(connection.baseUrl, connection.workspaceId, connection.pairedHubId, connection.caFingerprint))
         secrets.token = connection.token?.takeIf { it.isNotEmpty() }
     }
 
     fun load(): SavedConnection? {
         val stored = values[KEY]?.let { runCatching { HubJson.decodeFromString<Stored>(it) }.getOrNull() } ?: return null
-        return SavedConnection(stored.baseUrl, secrets.token, stored.workspaceId, stored.pairedHubId)
+        return SavedConnection(stored.baseUrl, secrets.token, stored.workspaceId, stored.pairedHubId, stored.caFingerprint)
     }
 
     fun updateWorkspace(id: String?) {

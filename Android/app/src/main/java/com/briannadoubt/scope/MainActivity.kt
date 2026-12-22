@@ -36,6 +36,7 @@ class ScopeViewModel(application: Application) : AndroidViewModel(application) {
         connections = ConnectionStore(values("connection"), KeystoreSecretStore(values("secrets"))),
         cache = BoardCache(context.noBackupFilesDir.resolve("boards")),
         identities = identities,
+        background = viewModelScope,
     )
 
     init {

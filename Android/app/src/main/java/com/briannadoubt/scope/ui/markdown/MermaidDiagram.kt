@@ -2,6 +2,7 @@ package com.briannadoubt.scope.ui.markdown
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -78,6 +79,12 @@ private fun diagramView(context: android.content.Context, html: String, onChange
     webViewClient = object : WebViewClient() {
         // Nothing in a diagram may lead the view anywhere else.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+        // A diagram can be too big for the page's process. Without this, Android closes the whole app too.
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            onChange(Drawing.Failed)
+            return true
+        }
     }
     // The page reports through its title, so no app code is exposed to it.
     webChromeClient = object : WebChromeClient() {

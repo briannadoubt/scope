@@ -35,7 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,10 +50,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.briannadoubt.scope.model.HubJson
 import com.briannadoubt.scope.net.HubException
 import com.briannadoubt.scope.net.HubInfo
 import com.briannadoubt.scope.net.Pairing
 import com.briannadoubt.scope.net.discoverHubs
+import com.briannadoubt.scope.net.fingerprintFor
+import com.briannadoubt.scope.net.isCertificateProblem
 import com.briannadoubt.scope.net.userMessage
 import com.briannadoubt.scope.store.AppStore
 import com.briannadoubt.scope.store.SavedConnection
@@ -63,39 +66,40 @@ import com.briannadoubt.scope.ui.FormDialog
 import com.briannadoubt.scope.ui.Page
 import com.briannadoubt.scope.ui.Section
 import com.briannadoubt.scope.ui.Tag
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 fun ConnectScreen(store: AppStore, pairing: Pairing) {
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
     val hubs by remember { discoverHubs(context) }.collectAsStateWithLifecycle(emptyList())
     // The address to start with, or null while the form is closed.
     var address by rememberSaveable { mutableStateOf<String?>(null) }
-    var pairingHub by remember { mutableStateOf<HubInfo?>(null) }
-    var connecting by remember { mutableStateOf<String?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    var pairingHub by rememberSaveable(stateSaver = hubSaver) { mutableStateOf<HubInfo?>(null) }
+    var chosen by rememberSaveable(stateSaver = hubSaver) { mutableStateOf<HubInfo?>(null) }
+    val connecting = store.task("connect")
+    // A saved connection that couldn't be opened says why here.
+    var problem by remember { mutableStateOf(store.error) }
+
+    LaunchedEffect(connecting.failure) {
+        val failure = connecting.failure ?: return@LaunchedEffect
+        val hub = chosen ?: return@LaunchedEffect
+        problem = failure.userMessage
+        if (failure is HubException.Rejected) store.forgetPairing(hub)
+        // The old pairing stays until a new one replaces it: this may be another computer at the same address.
+        else if (failure.isCertificateProblem) problem = CHANGED_CERTIFICATE
+        else return@LaunchedEffect
+        chosen = null
+        connecting.clear()
+        pairingHub = hub
+    }
 
     fun choose(hub: HubInfo) {
         problem = null
         when {
-            store.isPaired(hub) -> scope.launch {
-                connecting = hub.id
-                try {
-                    store.connectPaired(hub)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    if (e is HubException.Rejected) {
-                        store.forgetPairing(hub)
-                        pairingHub = hub
-                    }
-                    problem = e.userMessage
-                } finally {
-                    connecting = null
-                }
+            store.isPaired(hub) -> {
+                chosen = hub
+                connecting.run { store.connectPaired(hub) }
             }
             hub.canPair -> pairingHub = hub
             else -> address = hub.baseUrl.toString().trimEnd('/')
@@ -122,16 +126,25 @@ fun ConnectScreen(store: AppStore, pairing: Pairing) {
             Section("Available hubs") {
                 hubs.forEachIndexed { index, hub ->
                     if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    HubRow(hub, store.isPaired(hub), connecting == hub.id, connecting == null) { choose(hub) }
+                    HubRow(hub, store.isPaired(hub), connecting.isRunning && chosen?.id == hub.id, !connecting.isRunning) { choose(hub) }
                 }
             }
             Scanning("Looking for more…")
         }
     }
 
-    address?.let { RemoteDialog(store, it) { address = null } }
+    address?.let { RemoteDialog(store, hubs, it) { address = null } }
     pairingHub?.let { hub -> PairDialog(store, pairing, hub, problem) { pairingHub = null; problem = null } }
 }
+
+private val hubSaver = Saver<HubInfo?, String>(
+    save = { hub -> hub?.let { HubJson.encodeToString(it) }.orEmpty() },
+    restore = { text -> text.takeIf { it.isNotEmpty() }?.let { HubJson.decodeFromString<HubInfo>(it) } },
+)
+
+private const val CHANGED_CERTIFICATE =
+    "This hub's certificate isn't the one this device was paired with. If Scope was set up again on that computer, " +
+        "pair again. If not, this may be another computer at the same address."
 
 @Composable
 private fun Scanning(text: String) = Row(
@@ -169,15 +182,20 @@ internal fun hubAddress(text: String): HttpUrl? {
 }
 
 @Composable
-private fun RemoteDialog(store: AppStore, start: String, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
+private fun RemoteDialog(store: AppStore, hubs: List<HubInfo>, start: String, onClose: () -> Unit) {
+    val task = store.task("remote")
     var address by rememberSaveable { mutableStateOf(start) }
     // Kept out of saved state, which the system may write to disk.
     var key by remember { mutableStateOf("") }
-    var isConnecting by remember { mutableStateOf(false) }
+    val isConnecting = task.isRunning
     var problem by remember { mutableStateOf<String?>(null) }
 
-    FormDialog("Remote", onClose, action = {
+    fun clear() {
+        problem = null
+        task.clear()
+    }
+
+    FormDialog("Remote", { if (!isConnecting) { clear(); onClose() } }, action = {
         TextButton(
             onClick = {
                 val url = hubAddress(address)
@@ -185,24 +203,15 @@ private fun RemoteDialog(store: AppStore, start: String, onClose: () -> Unit) {
                     problem = "That isn't a hub address. Try one like https://scope-hub.fly.dev."
                     return@TextButton
                 }
-                problem = null
-                isConnecting = true
-                scope.launch {
-                    try {
-                        store.connect(SavedConnection(url.toString(), key.trim().ifEmpty { null }))
-                        onClose()
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        problem = e.userMessage
-                    } finally {
-                        isConnecting = false
-                    }
-                }
+                clear()
+                // A hub that announces itself also announces which authority must have signed its certificate.
+                val connection = SavedConnection(url.toString(), key.trim().ifEmpty { null }, caFingerprint = hubs.fingerprintFor(url))
+                task.run { store.connect(connection) }
             },
             enabled = !isConnecting && address.isNotBlank(),
         ) { Text(if (isConnecting) "Connecting…" else "Connect") }
     }) {
-        problem?.let { ErrorNote(it) { problem = null } }
+        (problem ?: task.problem)?.let { ErrorNote(it, ::clear) }
         OutlinedTextField(
             address, { address = it }, Modifier.fillMaxWidth(), !isConnecting, singleLine = true,
             label = { Text("Remote URL") }, placeholder = { Text("https://scope-hub.fly.dev") },
@@ -221,37 +230,42 @@ private fun RemoteDialog(store: AppStore, start: String, onClose: () -> Unit) {
 
 @Composable
 private fun PairDialog(store: AppStore, pairing: Pairing, hub: HubInfo, reason: String?, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
+    val task = store.task("pair")
     val focus = remember { FocusRequester() }
-    var code by remember { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf(Pairing.cleanDeviceName(Build.MODEL)) }
-    var isPairing by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf(reason) }
+    val isPairing = task.isRunning
+    val isPaired = pairing.justPaired == hub.id
+    var note by remember { mutableStateOf(reason) }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    FormDialog("Pair with ${hub.name}", { if (!isPairing) onClose() }, action = {
+    LaunchedEffect(task.failure) { if (task.failure != null && !isPaired) code = "" }
+
+    fun close() {
+        task.clear()
+        pairing.justPaired = null
+        onClose()
+    }
+
+    FormDialog("Pair with ${hub.name}", { if (!isPairing) close() }, action = {
         TextButton(
             onClick = {
-                problem = null
-                isPairing = true
-                scope.launch {
-                    try {
-                        pairing.pair(hub, code, Pairing.cleanDeviceName(name))
-                        store.connectPaired(hub)
-                        onClose()
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        problem = e.userMessage
-                        code = ""
-                    } finally {
-                        isPairing = false
-                    }
+                note = null
+                task.run {
+                    // A code works once. If only connecting failed, connect again with the pairing it made.
+                    if (pairing.justPaired != hub.id) pairing.pair(hub, code, Pairing.cleanDeviceName(name))
+                    store.connectPaired(hub)
+                    pairing.justPaired = null
                 }
             },
-            enabled = !isPairing && code.length == 6 && Pairing.cleanDeviceName(name).isNotEmpty(),
-        ) { Text(if (isPairing) "Pairing…" else "Pair") }
+            enabled = !isPairing && (isPaired || code.length == 6 && Pairing.cleanDeviceName(name).isNotEmpty()),
+        ) { Text(if (isPaired) "Connect" else if (isPairing) "Pairing…" else "Pair") }
     }) {
-        problem?.let { ErrorNote(it) { problem = null } }
+        (task.problem ?: note)?.let { ErrorNote(it) { note = null; task.clear() } }
+        if (isPaired) {
+            Text("This device is paired. Connect to open the hub’s boards.")
+            return@FormDialog
+        }
         Text("Run “scope pair” on the computer with the hub to get a code.")
         OutlinedTextField(
             code, { typed -> code = typed.filter { it in '0'..'9' }.take(6) }, Modifier.fillMaxWidth().focusRequester(focus), !isPairing,

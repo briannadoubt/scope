@@ -28,9 +28,10 @@ class ClientIdentity(val key: PrivateKey, val certificate: X509Certificate, val 
  *
  * - A paired hub must present one issued by the authority saved when pairing.
  * - A hub found with a fingerprint must present one issued by that authority.
- * - Otherwise a hub on the local network may use any certificate, because a hub
- *   makes its own. A hub on the internet needs a normal valid one: it is sent the
- *   user's API key.
+ * - Otherwise a hub on the local network may use any certificate the first time,
+ *   because a hub makes its own. The authority it shows then is saved and required
+ *   from then on. See [firstSeenAuthority].
+ * - A hub on the internet needs a normal valid one: it is sent the user's API key.
  */
 object HubTrust {
     fun httpClient(hub: HttpUrl, fingerprint: String? = null, identity: ClientIdentity? = null): OkHttpClient {
@@ -43,14 +44,31 @@ object HubTrust {
             .followSslRedirects(false)
         when {
             identity != null -> builder.trust(trustOnly(identity.hubAuthority), IdentityKeyManager(identity))
-            fingerprint != null -> builder.trust(PinnedTrustManager(fingerprint))
+            fingerprint != null -> {
+                builder.trust(PinnedTrustManager(fingerprint))
+                // The hub's own authority vouches for it, whichever local name it was reached by.
+                if (isLocalNetwork(hub.host)) builder.hostnameVerifier { host, _ -> host == hub.host }
+            }
             hub.isHttps && isLocalNetwork(hub.host) -> {
-                builder.trust(AnyCertificate)
+                builder.trust(FirstContact())
                 builder.hostnameVerifier { host, _ -> host == hub.host }
             }
         }
         return builder.build()
     }
+
+    /**
+     * The fingerprint of the authority behind a local hub that was just reached without
+     * knowing one. Null if the certificate wasn't really signed by an authority it showed.
+     */
+    fun firstSeenAuthority(client: OkHttpClient): String? =
+        (client.x509TrustManager as? FirstContact)?.chain?.let { (chain, authType) ->
+            val last = chain.last()
+            sha256(last).takeIf {
+                chain.size > 1 && last.basicConstraints >= 0 &&
+                    runCatching { PinnedTrustManager(it).checkServerTrusted(chain, authType) }.isSuccess
+            }
+        }
 
     /** Plain HTTP would send the API key in the open, so it is only for local hubs. */
     fun checkAddress(hub: HttpUrl) {
@@ -115,10 +133,13 @@ internal class PinnedTrustManager(private val fingerprint: String) : X509TrustMa
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }
 
-/** Only ever used for a hub on the local network. See [HubTrust]. */
+/** Accepts anything. Only ever used to meet a hub on the local network. See [HubTrust]. */
 @SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
-private object AnyCertificate : X509TrustManager {
-    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+private class FirstContact : X509TrustManager {
+    @Volatile var chain: Pair<Array<X509Certificate>, String>? = null
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+        this.chain = chain to authType
+    }
     override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = throw CertificateException()
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }

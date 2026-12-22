@@ -48,10 +48,10 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -70,13 +70,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.briannadoubt.scope.model.Workspace
 import com.briannadoubt.scope.net.Pairing
 import com.briannadoubt.scope.store.AppStore
 import com.briannadoubt.scope.store.KeyValues
 import com.briannadoubt.scope.ui.board.BoardScreen
 import com.briannadoubt.scope.ui.connect.ConnectScreen
 import com.briannadoubt.scope.ui.graph.GraphScreen
-import kotlinx.coroutines.launch
+import com.briannadoubt.scope.ui.ticket.DiscardDialog
+import com.briannadoubt.scope.ui.ticket.OpenTicket
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Board("Board", Icons.Outlined.ViewKanban),
@@ -102,6 +104,16 @@ private fun Tabs(store: AppStore, preferences: KeyValues) {
     var tab by rememberSaveable { mutableStateOf(Tab.Board) }
     val saved = rememberSaveableStateHolder()
     val offline = store.offlineMessage()
+    // Held here, so that switching boards knows about edits in a tab that isn't on screen.
+    val onBoard = rememberSaveable(saver = OpenTicket.saver) { OpenTicket() }
+    val onGraph = rememberSaveable(saver = OpenTicket.saver) { OpenTicket() }
+    val hasEdits = onBoard.hasEdits || onGraph.hasEdits
+    var nextBoard by remember { mutableStateOf<Workspace?>(null) }
+    val onSwitch = { board: Workspace -> if (hasEdits && board.id != store.selected?.id) nextBoard = board else store.open(board) }
+    LaunchedEffect(store.selected?.id) {
+        onBoard.follow(store.selected?.id)
+        onGraph.follow(store.selected?.id)
+    }
     Column(Modifier.fillMaxSize()) {
         // The banner takes its own space, so it never covers a title.
         AnimatedVisibility(offline != null, enter = expandVertically(), exit = shrinkVertically()) {
@@ -127,14 +139,22 @@ private fun Tabs(store: AppStore, preferences: KeyValues) {
             ) {
                 saved.SaveableStateProvider(tab) {
                     when (tab) {
-                        Tab.Board -> BoardScreen(store)
-                        Tab.Graph -> GraphScreen(store, preferences)
-                        Tab.Overview -> OverviewScreen(store)
-                        Tab.History -> HistoryScreen(store)
-                        Tab.Settings -> SettingsScreen(store)
+                        Tab.Board -> BoardScreen(store, onBoard, onSwitch)
+                        Tab.Graph -> GraphScreen(store, onGraph, preferences, onSwitch)
+                        Tab.Overview -> OverviewScreen(store, onSwitch)
+                        Tab.History -> HistoryScreen(store, onSwitch)
+                        Tab.Settings -> SettingsScreen(store, hasEdits, onSwitch)
                     }
                 }
             }
+        }
+    }
+    nextBoard?.let { board ->
+        DiscardDialog(onKeep = { nextBoard = null }) {
+            onBoard.stopEditing()
+            onGraph.stopEditing()
+            nextBoard = null
+            store.open(board)
         }
     }
 }
@@ -173,9 +193,8 @@ private tailrec fun Context.findActivity(): Activity? = this as? Activity ?: (th
 
 /** Shows which board is open and where it is kept, and switches between boards. */
 @Composable
-fun BoardMenu(store: AppStore) {
+fun BoardMenu(store: AppStore, onSwitch: (Workspace) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val board = store.selected
     Box {
         TextButton({ open = true }, Modifier.semantics { contentDescription = "Switch board" }) {
@@ -202,7 +221,7 @@ fun BoardMenu(store: AppStore) {
                         text = { Text(item.displayName) },
                         leadingIcon = { BoardPlaceIcon(store.isOnlineBoard(item)) },
                         trailingIcon = { if (item.id == board?.id) Icon(Icons.Outlined.Check, "Open now") },
-                        onClick = { open = false; scope.launch { store.select(item) } },
+                        onClick = { open = false; onSwitch(item) },
                     )
                 }
             }

@@ -4,7 +4,6 @@ import com.briannadoubt.scope.model.TicketPriority
 import com.briannadoubt.scope.model.TicketUpdate
 import com.briannadoubt.scope.ui.connect.hubAddress
 import com.briannadoubt.scope.ui.ticket.Draft
-import com.briannadoubt.scope.ui.ticket.OpenTicket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,21 +18,6 @@ class FormsTest {
         assertEquals(TicketUpdate(status = "done"), start.copy(status = "done").changesFrom(start))
         // Emptying a field is a change, and must reach the hub as an empty text.
         assertEquals(TicketUpdate(assignee = "", description = ""), start.copy(assignee = "", description = "").changesFrom(start))
-    }
-
-    @Test fun `unsaved edits hold the ticket open until they are dropped`() {
-        val open = OpenTicket("A-1")
-        open.hasEdits = true
-        open.show("A-2")
-        assertEquals("A-1", open.id)
-        assertTrue(open.isAsking)
-        open.keepEditing()
-        assertFalse(open.isAsking)
-        open.show(null)
-        open.discard()
-        assertNull(open.id)
-        open.show("A-2")
-        assertEquals("A-2", open.id)
     }
 
     @Test fun `a bare host means https`() {

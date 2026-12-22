@@ -7,9 +7,18 @@ import android.os.Build
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl
+import kotlin.coroutines.resume
 
 /** A hub announced on the local network. */
+@Serializable
 data class HubInfo(
     val name: String,
     val host: String,
@@ -48,6 +57,20 @@ data class HubInfo(
     }
 }
 
+/** The announced authority for an address someone typed, if that hub is one of these. */
+internal fun List<HubInfo>.fingerprintFor(address: HttpUrl): String? =
+    firstOrNull { it.isSecure && address.isHttps && it.baseUrl.host == address.host && it.port == address.port }?.caFingerprint
+
+/** Tries now and again after each wait, until it works or the waits run out. */
+internal suspend fun retrying(waits: List<Long>, attempt: suspend () -> Boolean): Boolean {
+    if (attempt()) return true
+    for (wait in waits) {
+        delay(wait)
+        if (attempt()) return true
+    }
+    return false
+}
+
 /** The hubs announcing `_scope._tcp` right now, for as long as this is collected. */
 @Suppress("DEPRECATION") // resolveService and host, for Android 13 and older
 fun discoverHubs(context: Context): Flow<List<HubInfo>> = callbackFlow {
@@ -55,8 +78,8 @@ fun discoverHubs(context: Context): Flow<List<HubInfo>> = callbackFlow {
     val executor = context.mainExecutorCompat()
     val found = sortedMapOf<String, HubInfo>()
     val watchers = mutableMapOf<String, NsdManager.ServiceInfoCallback>()
-    val waiting = ArrayDeque<NsdServiceInfo>()
-    var resolving = false
+    val lookups = mutableMapOf<String, Job>()
+    val oneAtATime = Mutex()
 
     fun publish() = trySend(found.values.distinctBy { it.id }.sortedWith(HubInfo.order))
 
@@ -72,19 +95,17 @@ fun discoverHubs(context: Context): Flow<List<HubInfo>> = callbackFlow {
         publish()
     }
 
-    // Before Android 14 only one service can be resolved at a time.
-    fun resolveNext() {
-        if (resolving) return
-        val next = waiting.removeFirstOrNull() ?: return
-        resolving = true
-        nsd.resolveService(next, object : NsdManager.ResolveListener {
-            private fun done(service: NsdServiceInfo?) = executor.execute {
-                service?.let(::add)
-                resolving = false
-                resolveNext()
+    suspend fun resolve(service: NsdServiceInfo): Boolean = suspendCancellableCoroutine { continuation ->
+        nsd.resolveService(service, object : NsdManager.ResolveListener {
+            override fun onServiceResolved(resolved: NsdServiceInfo) = executor.execute {
+                if (continuation.isActive) {
+                    add(resolved)
+                    continuation.resume(true)
+                }
             }
-            override fun onServiceResolved(service: NsdServiceInfo) = done(service)
-            override fun onResolveFailed(service: NsdServiceInfo, errorCode: Int) = done(null)
+            override fun onResolveFailed(failed: NsdServiceInfo, errorCode: Int) = executor.execute {
+                if (continuation.isActive) continuation.resume(false)
+            }
         })
     }
 
@@ -101,8 +122,11 @@ fun discoverHubs(context: Context): Flow<List<HubInfo>> = callbackFlow {
                 watchers[service.serviceName] = watcher
                 nsd.registerServiceInfoCallback(service, executor, watcher)
             } else {
-                waiting += service
-                resolveNext()
+                // Before Android 14 only one service can be looked up at a time, and a busy or weak network fails it.
+                lookups.remove(service.serviceName)?.cancel()
+                lookups[service.serviceName] = launch {
+                    retrying(listOf(1_000, 2_000, 4_000, 8_000, 16_000)) { oneAtATime.withLock { resolve(service) } }
+                }
             }
         }
 
@@ -110,6 +134,7 @@ fun discoverHubs(context: Context): Flow<List<HubInfo>> = callbackFlow {
             if (Build.VERSION.SDK_INT >= 34) {
                 watchers.remove(service.serviceName)?.let { runCatching { nsd.unregisterServiceInfoCallback(it) } }
             }
+            lookups.remove(service.serviceName)?.cancel()
             remove(service.serviceName)
         }
 

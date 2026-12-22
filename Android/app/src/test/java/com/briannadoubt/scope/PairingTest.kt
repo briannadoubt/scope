@@ -65,6 +65,19 @@ class PairingTest {
     }
 
     @Test
+    fun aFailedPairingKeepsTheOneThatWorked() {
+        var code = 201
+        withHub({ if (code == 201) MockResponse(code = 201, body = signed(identities.keys)) else MockResponse(code = code, body = "{}") }) { hub ->
+            val pairing = Pairing(identities)
+            pairing.pair(hub, "123456", "Pixel")
+            assertEquals("only connecting is left to try again", hub.id, pairing.justPaired)
+            code = 401
+            assertThrows(HubException.Pairing::class.java) { runBlocking { pairing.pair(hub, "123456", "Pixel") } }
+            assertTrue(identities.isPaired(hub.id))
+        }
+    }
+
+    @Test
     fun aCertificateForAnotherKeyIsRefused() = withHub({ MockResponse(code = 201, body = signed(MemoryIdentities().createKey("x"))) }) { hub ->
         assertThrows(HubException.Pairing::class.java) { runBlocking { Pairing(identities).pair(hub, "123456", "Pixel") } }
         assertFalse(identities.isPaired(hub.id))

@@ -23,6 +23,7 @@ class MemoryIdentities : IdentityStore {
     override fun createKey(hubId: String): KeyPair =
         KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
     override fun save(hubId: String, identity: ClientIdentity) { map[hubId] = identity }
+    override fun discardNewKey(hubId: String) = Unit
     override fun load(hubId: String) = map[hubId]
     override fun delete(hubId: String) { map.remove(hubId) }
 }

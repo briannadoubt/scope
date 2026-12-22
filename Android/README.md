@@ -45,7 +45,7 @@ repository; it is public.
 |---|---|
 | `model/` | The hub's JSON |
 | `net/` | HTTP, live updates (SSE), certificate rule, discovery, pairing |
-| `store/` | `AppStore` (what the screens show), saved connection, offline copy |
+| `store/` | `AppStore` (what the screens show), work that outlives a screen (`Task`), saved connection, offline copy |
 | `ui/` | Compose screens |
 
 ## Certificates
@@ -54,7 +54,8 @@ repository; it is public.
 
 - A hub on the local network may use its own certificate. If the app knows the
   hub's authority, from its announcement or from pairing, the certificate must
-  be signed by it.
+  be signed by it. If you type the address of a hub that isn't announced, the
+  app accepts the authority it shows the first time and requires it afterwards.
 - A hub on the internet needs `https://` and a certificate Android trusts,
   because it is sent the API key.
 - Redirects are never followed, so a key can't be passed on to another server.
@@ -67,7 +68,7 @@ repository; it is public.
 |---|---|
 | Connect with a hub address and API key | Seen |
 | Find hubs on the local network (`_scope._tcp`) | Seen, with an announcement made inside the emulator |
-| Pair with a 6-digit code and client certificate | Seen, including a wrong code and a revoked device |
+| Pair with a 6-digit code and client certificate | Seen, including a wrong code, a revoked device, a connection that fails after pairing, and a hub with a new authority |
 | Connection remembered, secrets in the Android Keystore | Seen |
 | Board with its own columns | Seen |
 | Search | Seen |
@@ -83,14 +84,18 @@ repository; it is public.
 | Phone, foldable (open, half open, closed) and tablet, light and dark | Seen |
 
 Not checked: a physical device, the real hosted hub, and discovery of a hub
-on another computer, which an emulator's network can't reach.
+on another computer, which an emulator's network can't reach. Retrying a failed
+lookup on Android 13 and older has a unit test only.
 
 ### Different on purpose
 
 - The type of an existing ticket is shown, not editable. The hub ignores
   changes to it.
-- Editing sends only the fields that changed, and asks before dropping edits.
+- Editing sends only the fields that changed, and asks before dropping edits,
+  also when you switch boards.
 - A paired hub is remembered after the app restarts.
+- The graph asks an online hub for links slowly enough to stay under its request
+  limit, so a change to a link can take a minute or more to show there.
 - History shows an error when it can't load.
 - A ticket opens beside the board when there is room.
 - Pictures in Markdown show their text only, so reading a ticket doesn't contact

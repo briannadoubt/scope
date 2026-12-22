@@ -59,7 +59,7 @@ suspend fun Call.text(): String = suspendCancellableCoroutine { continuation ->
             val result = runCatching {
                 response.use {
                     val body = it.body.string()
-                    if (!it.isSuccessful) throw HubException.BadStatus(it.code, body)
+                    if (!it.isSuccessful) throw HubException.BadStatus(it.code, body, it.header("Retry-After")?.toLongOrNull())
                     body
                 }
             }

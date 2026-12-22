@@ -2,6 +2,9 @@ package com.briannadoubt.scope.net
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.briannadoubt.scope.model.HubJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,8 +25,13 @@ import java.util.Base64
 /** Where paired identities live. Behind an interface so pairing can be tested off a device. */
 interface IdentityStore {
     fun isPaired(hubId: String): Boolean
+
+    /** Makes a key for a new pairing. An earlier pairing keeps working until [save] replaces it. */
     fun createKey(hubId: String): KeyPair
     fun save(hubId: String, identity: ClientIdentity)
+
+    /** Drops the key from [createKey] after a pairing that didn't finish. */
+    fun discardNewKey(hubId: String)
     fun load(hubId: String): ClientIdentity?
     fun delete(hubId: String)
 }
@@ -31,17 +39,27 @@ interface IdentityStore {
 /** Keeps the private key in the Android Keystore, where it can be used but never read. */
 class KeystoreIdentityStore : IdentityStore {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private fun keyAlias(hubId: String) = "scope.identity.$hubId"
-    private fun authorityAlias(hubId: String) = "scope.ca.$hubId"
 
-    // The authority is saved last, so it marks a finished pairing.
-    override fun isPaired(hubId: String) =
-        store.containsAlias(keyAlias(hubId)) && store.containsAlias(authorityAlias(hubId))
+    // Each pairing has its own number, so a new one never overwrites one that works.
+    private fun keyAlias(hubId: String, number: String) = "scope.identity.$hubId#$number"
+    private fun authorityAlias(hubId: String, number: String) = "scope.ca.$hubId#$number"
+    private val newKeys = mutableMapOf<String, String>()
+
+    private fun aliases(start: String) = store.aliases().toList().filter { it.startsWith(start) }
+
+    /** The newest finished pairing. The authority is saved last, so it marks one. */
+    private fun current(hubId: String): String? =
+        aliases(authorityAlias(hubId, "")).map { it.substringAfterLast('#') }.maxByOrNull { it.toLongOrNull() ?: 0 }
+
+    // A Keystore that can't answer has no pairing to offer. The user can pair again.
+    override fun isPaired(hubId: String) = runCatching { current(hubId) }.getOrNull() != null
 
     override fun createKey(hubId: String): KeyPair {
         // The hub signs RSA requests only. TLS makes its own padding, which takes a raw private-key operation.
+        val number = System.currentTimeMillis().toString()
+        newKeys[hubId] = number
         val spec = KeyGenParameterSpec.Builder(
-            keyAlias(hubId),
+            keyAlias(hubId, number),
             KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_DECRYPT,
         )
             .setKeySize(2048)
@@ -58,25 +76,37 @@ class KeystoreIdentityStore : IdentityStore {
     }
 
     override fun save(hubId: String, identity: ClientIdentity) {
-        store.setKeyEntry(keyAlias(hubId), identity.key, null, arrayOf(identity.certificate))
-        store.setCertificateEntry(authorityAlias(hubId), identity.hubAuthority)
+        val number = checkNotNull(newKeys.remove(hubId)) { "There is no new key to save." }
+        store.setKeyEntry(keyAlias(hubId, number), identity.key, null, arrayOf(identity.certificate))
+        store.setCertificateEntry(authorityAlias(hubId, number), identity.hubAuthority)
+        remove(hubId) { it != number }
     }
 
-    override fun load(hubId: String): ClientIdentity? {
-        if (!isPaired(hubId)) return null
-        val key = store.getKey(keyAlias(hubId), null) as? PrivateKey ?: return null
-        val certificate = store.getCertificate(keyAlias(hubId)) as? X509Certificate ?: return null
-        val authority = store.getCertificate(authorityAlias(hubId)) as? X509Certificate ?: return null
-        return ClientIdentity(key, certificate, authority)
+    override fun discardNewKey(hubId: String) {
+        val number = newKeys.remove(hubId) ?: return
+        remove(hubId) { it == number }
     }
 
-    override fun delete(hubId: String) {
-        listOf(authorityAlias(hubId), keyAlias(hubId)).filter(store::containsAlias).forEach(store::deleteEntry)
-    }
+    /** Null when there is no pairing, or its key can't be used any more. */
+    override fun load(hubId: String): ClientIdentity? = runCatching {
+        val number = current(hubId) ?: return null
+        val key = store.getKey(keyAlias(hubId, number), null) as? PrivateKey ?: return null
+        val certificate = store.getCertificate(keyAlias(hubId, number)) as? X509Certificate ?: return null
+        val authority = store.getCertificate(authorityAlias(hubId, number)) as? X509Certificate ?: return null
+        ClientIdentity(key, certificate, authority)
+    }.getOrNull()
+
+    override fun delete(hubId: String) = remove(hubId) { true }
+
+    private fun remove(hubId: String, which: (String) -> Boolean) =
+        (aliases(authorityAlias(hubId, "")) + aliases(keyAlias(hubId, "")))
+            .filter { which(it.substringAfterLast('#')) }.forEach(store::deleteEntry)
 }
 
 /** Trades a 6-digit code from “scope pair” for a certificate that signs this device in. */
 class Pairing(private val identities: IdentityStore) {
+    /** The hub whose code was just used. A code works once, so only connecting is left to try again. */
+    var justPaired by mutableStateOf<String?>(null)
 
     @Serializable
     private data class CompleteRequest(
@@ -106,8 +136,9 @@ class Pairing(private val identities: IdentityStore) {
                 throw HubException.Pairing("The hub signed a different key. Try again with a new code.")
             }
             identities.save(hub.id, ClientIdentity(keys.private, certificate, authority))
+            justPaired = hub.id
         } catch (e: Exception) {
-            identities.delete(hub.id)
+            identities.discardNewKey(hub.id)
             if (e is CancellationException || e is HubException || e is java.io.IOException) throw e
             throw HubException.Pairing("Pairing didn't finish. ${e.message.orEmpty()}".trim())
         }

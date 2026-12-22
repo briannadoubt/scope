@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import com.briannadoubt.scope.model.RelationEdge
 import com.briannadoubt.scope.model.RelationType
 import com.briannadoubt.scope.model.TicketType
+import com.briannadoubt.scope.model.Workspace
 import com.briannadoubt.scope.store.AppStore
 import com.briannadoubt.scope.store.KeyValues
 import com.briannadoubt.scope.ui.BoardMenu
@@ -102,10 +103,10 @@ import com.briannadoubt.scope.ui.color
 import com.briannadoubt.scope.ui.columnColor
 import com.briannadoubt.scope.ui.icon
 import com.briannadoubt.scope.ui.readable
-import com.briannadoubt.scope.ui.ticket.OpenTicket
 import com.briannadoubt.scope.ui.ticket.TicketPanes
-import com.briannadoubt.scope.ui.ticket.rememberOpenTicket
+import com.briannadoubt.scope.ui.ticket.OpenTicket
 import com.briannadoubt.scope.ui.ticket.statusLabel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -115,16 +116,15 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 @Composable
-fun GraphScreen(store: AppStore, preferences: KeyValues) {
-    val open = rememberOpenTicket(store)
+fun GraphScreen(store: AppStore, open: OpenTicket, preferences: KeyValues, onSwitch: (Workspace) -> Unit) {
     TicketPanes(store, open) {
-        Scaffold(topBar = { TopAppBar({ BoardMenu(store) }) }) { padding ->
+        Scaffold(topBar = { TopAppBar({ BoardMenu(store, onSwitch) }) }) { padding ->
             val modifier = Modifier.padding(padding)
             val error = store.error
             when {
                 store.tickets.isNotEmpty() -> key(store.selected?.id) { Graph(store, open, preferences, modifier) }
                 error != null && store.savedCopyDate == null -> EmptyState(Icons.Outlined.ErrorOutline, "Can't open this board", error, modifier)
-                store.isLoading -> Loading(modifier)
+                store.isLoading || store.selected != null && !store.isBoardShown -> Loading(modifier)
                 else -> EmptyState(
                     Icons.Outlined.AccountTree, "No tickets",
                     "Tickets and the links between them will appear here.", modifier,
@@ -188,10 +188,11 @@ private fun Graph(store: AppStore, open: OpenTicket, preferences: KeyValues, mod
     val scope = rememberCoroutineScope()
     var collapsed by remember { mutableStateOf(preferences[COLLAPSED].orEmpty().split(',').filter { it.isNotEmpty() }.toSet()) }
     var spotlight by remember { mutableStateOf<String?>(null) }
-    var relations by remember { mutableStateOf(emptyList<RelationEdge>()) }
+    val relations = remember(store.relations) { RelationEdge.dedupe(store.relations) }
     val ids = remember(store.tickets) { store.tickets.map { it.id }.toSet() }
     LaunchedEffect(ids, store.relationsVersion, store.isOnline) {
-        if (store.isOnline) relations = store.loadRelations(ids.toList())
+        // Links that couldn't be loaded are asked for again, for as long as the graph is open.
+        while (store.isOnline && !store.loadRelations()) delay(15_000)
     }
 
     BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
