@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { createTempScope } from './helpers.js';
 import { ensureEventLog } from '../src/backfill.js';
 import { eventsDir, readAllEvents } from '../src/event-store.js';
-import { acknowledgeMessage, getAgent, getMessage, registerAgent, sendMessage } from '../src/agent-mailbox.js';
+import { acknowledgeMessage, getAgent, getMessage, heartbeatAgent, registerAgent, sendMessage } from '../src/agent-mailbox.js';
 import { claimTicket } from '../src/agent-runtime.js';
 import { createTicket } from '../src/repo.js';
 import { openWorkspaceDb } from '../src/workspace-open.js';
@@ -93,8 +93,15 @@ test('automatic lifecycle identity is random, stable on resume, renewable, and p
       openWorkspace: () => ({ db: scope.db }),
       inject: async () => ({ ok: true, provider: 'codex' }),
     });
-    await runner.tick();
-    assert.equal(getAgent(scope.db, started.agentId, { now }).lastSeenAt, now.toISOString());
+    const before = readAllEvents(eventsDir(scope.scopeDir));
+    for (let i = 0; i < 3; i++) {
+      await runner.tick();
+      const agent = getAgent(scope.db, started.agentId, { now });
+      assert.equal(agent.lastSeenAt, now.toISOString());
+      assert.equal(agent.expiresAt, new Date(now.getTime() + 120_000).toISOString());
+      now = new Date(now.getTime() + 61_000);
+    }
+    assert.deepEqual(readAllEvents(eventsDir(scope.scopeDir)), before);
 
     const resumed = startSessionLifecycle({
       db: scope.db,
@@ -110,6 +117,34 @@ test('automatic lifecycle identity is random, stable on resume, renewable, and p
     assert.equal(listSessionBindings({ scopeDir: scope.scopeDir, env: home.env }).length, 1);
     assert.equal(automaticAgentId('claude', (size) => Buffer.alloc(size, 0xcd)), `claude:session:${'cd'.repeat(12)}`);
     runner.dbs.clear();
+  } finally {
+    scope.cleanup();
+    home.cleanup();
+  }
+});
+
+test('automatic renewal preserves busy status and respects an explicit sign-out', async () => {
+  const home = tempHome();
+  const scope = createTempScope();
+  let now = new Date('2026-08-28T10:00:00.000Z');
+  try {
+    const { agentId } = startSessionLifecycle({
+      db: scope.db, scopeDir: scope.scopeDir, provider: 'codex', sessionId: 'test_busy',
+      cwd: scope.scopeDir, env: home.env, now: () => now,
+    });
+    const runner = new SessionBridgeRunner({
+      env: home.env, now: () => now, openWorkspace: () => ({ db: scope.db }),
+    });
+    for (const status of ['busy', 'away', 'offline']) {
+      const explicit = heartbeatAgent(scope.db, agentId, { status, now });
+      const before = readAllEvents(eventsDir(scope.scopeDir));
+      now = new Date(now.getTime() + 121_000);
+      await runner.tick();
+      const agent = getAgent(scope.db, agentId, { now });
+      assert.equal(agent.status, status);
+      assert.equal(agent.lastSeenAt, status === 'offline' ? explicit.lastSeenAt : now.toISOString());
+      assert.deepEqual(readAllEvents(eventsDir(scope.scopeDir)), before);
+    }
   } finally {
     scope.cleanup();
     home.cleanup();

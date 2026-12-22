@@ -21,7 +21,7 @@ import {
   listInbox,
   registerAgent,
 } from './agent-mailbox.js';
-import { releaseLease } from './agent-runtime.js';
+import { parseDuration, releaseLease } from './agent-runtime.js';
 import { ScopeCliError } from './protocol.js';
 import { openWorkspaceDb } from './workspace-open.js';
 
@@ -647,23 +647,26 @@ export class SessionBridgeRunner {
 
   renewPresence(binding) {
     if (!binding.lifecycleManaged) return;
+    const db = this.workspaceDb(binding.scopeDir);
+    const timestamp = this.now();
+    const agent = getAgent(db, binding.agentId, { now: timestamp });
+    if (!agent || agent.declaredStatus === 'offline') return;
+    if (timestamp.getTime() - Date.parse(agent.lastSeenAt) < PRESENCE_RENEW_MS) return;
+    // Only re-check the private binding when a renewal is actually due.
     const stillBound = readBridgeConfig({ path: this.paths.config }).bindings.some((item) =>
       bindingKey(item.scopeDir, item.agentId) === bindingKey(binding.scopeDir, binding.agentId)
       && item.sessionId === binding.sessionId
       && item.lifecycleManaged
     );
     if (!stillBound) return;
-    const db = this.workspaceDb(binding.scopeDir);
-    const timestamp = this.now();
-    const agent = getAgent(db, binding.agentId, { now: timestamp });
-    if (!agent || agent.declaredStatus === 'offline') return;
-    if (timestamp.getTime() - Date.parse(agent.lastSeenAt) < PRESENCE_RENEW_MS) return;
-    heartbeatAgent(db, binding.agentId, {
-      status: 'online',
-      ttl: PRESENCE_TTL,
-      now: timestamp,
-      actor: binding.agentId,
-    });
+    // Automatic liveness is local, disposable state. Replay may discard it,
+    // and the next tick renews it. Explicit lifecycle changes remain events.
+    // A concurrent sign-out or newer heartbeat must win.
+    db.prepare(`UPDATE agent_registry SET last_seen_at=?, expires_at=?
+      WHERE agent_id=? AND status=? AND last_seen_at=?`).run(
+      timestamp.toISOString(), new Date(timestamp.getTime() + parseDuration(PRESENCE_TTL)).toISOString(),
+      binding.agentId, agent.declaredStatus, agent.lastSeenAt,
+    );
   }
 
   async processBinding(binding) {
