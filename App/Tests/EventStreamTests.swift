@@ -214,6 +214,108 @@ data: {"type":"presence","workspace":"SCP"}
     }
 }
 
+final class OnlineBoardTests: XCTestCase {
+    private let hub = URL(string: "https://scope.example.test")!
+    private var cacheRoot: URL!
+
+    override func setUp() {
+        cacheRoot = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        StubURLProtocol.failure = nil
+        StubURLProtocol.status = 200
+        StubURLProtocol.requestedKeys = []
+        StubURLProtocol.responses = [
+            "GET /api/meta": #"{"version":"1","hosted":true}"#,
+            "GET /api/workspaces": #"[{"id":"t1","label":"Garden","key":"GRDN","name":"Garden","role":"owner"}]"#,
+            "GET /api/board?workspace=t1": #"{"columns":[],"terminal_columns":[],"buckets":{"todo":[{"id":"GRDN-1","title":"Plant list","type":"story","status":"todo","priority":"medium","labels":[],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z"}]}}"#,
+        ]
+    }
+
+    override func tearDown() {
+        StubURLProtocol.failure = nil
+        StubURLProtocol.status = 200
+        try? FileManager.default.removeItem(at: cacheRoot)
+    }
+
+    @MainActor
+    private func open() async -> AppStore {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        let profiles = RemoteConnectionProfileStore(
+            defaults: UserDefaults(suiteName: "OnlineBoard-\(UUID().uuidString)")!,
+            secretStore: InMemoryConnectionSecretStore()
+        )
+        let store = AppStore(connectionStore: profiles, cache: BoardCache(root: cacheRoot))
+        await store.connect(to: hub, token: "sk", session: URLSession(configuration: configuration), startNetworkMonitor: false)
+        await store.loadTickets()
+        return store
+    }
+
+    @MainActor
+    func testOfflineShowsLastLoadedBoardReadOnlyUntilItIsBack() async throws {
+        let live = await open()
+        XCTAssertTrue(live.canEdit)
+        XCTAssertNil(live.savedCopyDate)
+
+        StubURLProtocol.failure = URLError(.notConnectedToInternet)
+        let store = await open() // a fresh launch with no connection
+        XCTAssertEqual(store.selectedWorkspace?.name, "Garden")
+        XCTAssertEqual(store.tickets.map(\.title), ["Plant list"])
+        XCTAssertNotNil(store.savedCopyDate)
+        XCTAssertFalse(store.isOnline)
+        XCTAssertFalse(store.canEdit)
+        let found = await store.search("plant")
+        XCTAssertEqual(found.map(\.id), ["GRDN-1"])
+        StubURLProtocol.requestedKeys = []
+        do {
+            try await store.updateTicket("GRDN-1", update: TicketUpdate(status: .done))
+            XCTFail("a saved copy must not be editable")
+        } catch {}
+        XCTAssertEqual(StubURLProtocol.requestedKeys, [])
+
+        StubURLProtocol.failure = nil
+        await store.loadTickets()
+        XCTAssertNil(store.savedCopyDate)
+        XCTAssertTrue(store.canEdit)
+
+        store.disconnect()
+        StubURLProtocol.failure = URLError(.notConnectedToInternet)
+        let after = await open()
+        XCTAssertTrue(after.tickets.isEmpty, "disconnecting removes saved boards")
+    }
+
+    @MainActor
+    func testRejectedSignInAndViewersCannotEdit() async {
+        _ = await open()
+        StubURLProtocol.status = 401
+        let store = await open()
+        XCTAssertEqual(store.tickets.count, 1)
+        XCTAssertFalse(store.canEdit)
+        XCTAssertTrue(store.error?.contains("sign-in") ?? false)
+
+        StubURLProtocol.status = 200
+        StubURLProtocol.responses["GET /api/workspaces"] = #"[{"id":"t1","label":"Garden","role":"viewer"}]"#
+        let viewer = await open()
+        XCTAssertNil(viewer.savedCopyDate)
+        XCTAssertFalse(viewer.canEdit)
+    }
+
+    func testFramesAreSplitAtBlankLines() {
+        var splitter = SSEFrameSplitter()
+        let text = "retry: 2000\nevent: hello\ndata: {}\n\n: keepalive\n\nevent: change\r\ndata: {\"type\":\"ticket.updated\"}\r\n\r\n"
+        let events = text.utf8.compactMap { splitter.append($0) }.compactMap(SSEFrameParser.event)
+        XCTAssertEqual(events, [.ticketsChanged])
+    }
+
+    func testOnlyLocalHubsMayUseAnUntrustedCertificate() {
+        for host in ["localhost", "127.0.0.1", "10.0.0.83", "192.168.1.4", "172.20.1.1", "169.254.1.1", "studio.local", "::1", "fe80::1", "fd00::1"] {
+            XCTAssertTrue(HubTrustDelegate.isLocalNetwork(host), host)
+        }
+        for host in ["scope-hub.fly.dev", "8.8.8.8", "172.32.0.1", "10.0.0.83.example.com", "local", "2606:4700::1"] {
+            XCTAssertFalse(HubTrustDelegate.isLocalNetwork(host), host)
+        }
+    }
+}
+
 private final class InMemoryConnectionSecretStore: RemoteConnectionSecretStoring {
     var token: String?
 
@@ -233,6 +335,8 @@ private final class InMemoryConnectionSecretStore: RemoteConnectionSecretStoring
 private final class StubURLProtocol: URLProtocol {
     nonisolated(unsafe) static var responses: [String: String] = [:]
     nonisolated(unsafe) static var requestedKeys: [String] = []
+    nonisolated(unsafe) static var failure: URLError?
+    nonisolated(unsafe) static var status = 200
 
     override class func canInit(with request: URLRequest) -> Bool {
         true
@@ -248,10 +352,14 @@ private final class StubURLProtocol: URLProtocol {
         let query = url.query.map { "?\($0)" } ?? ""
         let key = "\(method) \(url.path)\(query)"
         Self.requestedKeys.append(key)
+        if let failure = Self.failure {
+            client?.urlProtocol(self, didFailWithError: failure)
+            return
+        }
         let body = Self.responses[key] ?? "{}"
         let response = HTTPURLResponse(
             url: url,
-            statusCode: 200,
+            statusCode: Self.status,
             httpVersion: nil,
             headerFields: ["Content-Type": "application/json"]
         )!

@@ -45,7 +45,7 @@ struct SwipeCardContainer: View {
                 .offset(x: offset)
                 .opacity(isCommitting ? 0.55 : 1)
                 .animation(.interactiveSpring(response: 0.32, dampingFraction: 0.78), value: offset)
-                .gesture(dragGesture)
+                .gesture(dragGesture, isEnabled: store.canEdit)
         }
         .alert("Status change failed", isPresented: .init(
             get: { commitError != nil },

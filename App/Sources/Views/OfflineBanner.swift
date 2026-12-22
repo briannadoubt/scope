@@ -1,24 +1,23 @@
 import SwiftUI
 
-/// Thin top-of-screen banner that appears when `NWPathMonitor` reports the
-/// network has gone away. Mirrors the web UI's grey live-dot indicator —
+/// Thin top-of-screen banner that appears when the network, or the hub, has gone
+/// away. Mirrors the web UI's grey live-dot indicator —
 /// every screen that shows the banner makes it obvious why writes are
 /// failing and why the board isn't updating in realtime.
 ///
-/// The banner does *not* push other content down — it overlays the top
-/// edge as a thin strip so the rest of the layout stays stable. When
-/// connectivity returns it slides up off-screen.
+/// It takes its own space above the content, and slides away when the
+/// connection returns.
 struct OfflineBanner: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         // Don't flash "Offline" during the ~100ms NWPathMonitor takes to
         // produce its first reading on a cold launch.
-        if store.netMonitor.hasInitialState, !store.isOnline {
+        if isShown {
             HStack(spacing: 8) {
                 Image(systemName: "wifi.slash")
                     .imageScale(.small)
-                Text("Offline — reconnecting…")
+                Text(message)
                     .font(.footnote.weight(.medium))
                 Spacer(minLength: 0)
             }
@@ -29,6 +28,19 @@ struct OfflineBanner: View {
             .foregroundStyle(.white)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
+    }
+
+    private var isShown: Bool {
+        guard store.client != nil else { return false }
+        if store.savedCopyDate != nil, store.error != nil { return true }
+        return store.netMonitor.hasInitialState && !store.isOnline
+    }
+
+    private var message: String {
+        if store.isOnline, let problem = store.error { return problem }
+        guard let saved = store.savedCopyDate else { return "Offline. Reconnecting…" }
+        let day: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(saved) ? .omitted : .abbreviated
+        return "Offline. Read-only copy from \(saved.formatted(date: day, time: .shortened))."
     }
 }
 

@@ -336,9 +336,16 @@ struct FlowGraphView: View {
         let storeRef = store
         stream.onEvent = { event in
             switch event {
+            case .disconnected:
+                Task { await storeRef.loadTickets() }
             case .connected, .ticketsChanged:
                 storeRef.relationsVersion &+= 1
                 Task { await storeRef.loadTickets() }
+            case .workspacesChanged:
+                Task {
+                    await storeRef.loadWorkspaces()
+                    await storeRef.loadTickets()
+                }
             case .relationsChanged:
                 storeRef.relationsVersion &+= 1
             }

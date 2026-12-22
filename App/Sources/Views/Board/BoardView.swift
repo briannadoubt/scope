@@ -42,8 +42,16 @@ struct BoardView: View {
             } else if store.isLoading && store.tickets.isEmpty {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.tickets.isEmpty, let problem = store.error {
+                ContentUnavailableView {
+                    Label("Can't Open This Board", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(problem)
+                } actions: {
+                    Button("Try Again") { Task { await store.loadTickets() } }
+                }
             } else if store.tickets.isEmpty {
-                BoardEmptyStateView(workspace: workspace) {
+                BoardEmptyStateView(workspace: workspace, canAdd: store.canEdit) {
                     showNewTicketSheet = true
                 }
             } else {
@@ -62,7 +70,7 @@ struct BoardView: View {
                 Button("New", systemImage: "plus") {
                     showNewTicketSheet = true
                 }
-                .disabled(workspace == nil)
+                .disabled(!store.canEdit)
             }
         }
         .sheet(isPresented: $showNewTicketSheet) {
@@ -204,8 +212,14 @@ struct BoardView: View {
         let storeRef = store
         stream.onEvent = { event in
             switch event {
-            case .connected, .ticketsChanged:
+            // After a drop, a failed load is what shows the board as offline.
+            case .connected, .disconnected, .ticketsChanged:
                 Task { await storeRef.loadTickets() }
+            case .workspacesChanged:
+                Task {
+                    await storeRef.loadWorkspaces()
+                    await storeRef.loadTickets()
+                }
             case .relationsChanged:
                 break // the board doesn't draw relations
             }

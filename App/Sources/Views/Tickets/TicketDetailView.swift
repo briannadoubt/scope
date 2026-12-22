@@ -17,7 +17,12 @@ struct TicketDetailView: View {
     /// The ticket being displayed.  The view resolves the live copy from the
     /// store on save so the list stays in sync, but keeps its own draft while
     /// editing to allow a clean Cancel.
-    let ticket: Ticket
+    private let original: Ticket
+
+    init(ticket: Ticket) { original = ticket }
+
+    /// The live copy, so edits made here or elsewhere show at once.
+    private var ticket: Ticket { store.tickets.first { $0.id == original.id } ?? original }
 
     // MARK: Edit-mode state
 
@@ -203,7 +208,7 @@ struct TicketDetailView: View {
                 } label: {
                     Label("Delete Ticket", systemImage: "trash")
                 }
-                .disabled(isSaving)
+                .disabled(isSaving || !store.canEdit)
             }
         }
         .disabled(isSaving)
@@ -226,6 +231,7 @@ struct TicketDetailView: View {
         } else {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button("Edit") { beginEditing() }
+                    .disabled(!store.canEdit)
             }
         }
     }
@@ -289,8 +295,8 @@ struct TicketDetailView: View {
             title:       trimmedTitle,
             status:      draftStatus,
             priority:    draftPriority,
-            description: draftDescription.isEmpty ? nil : draftDescription,
-            assignee:    draftAssignee.isEmpty ? nil : draftAssignee
+            description: draftDescription == (ticket.description ?? "") ? nil : draftDescription,
+            assignee:    draftAssignee == (ticket.assignee ?? "") ? nil : draftAssignee
         )
 
         isSaving  = true

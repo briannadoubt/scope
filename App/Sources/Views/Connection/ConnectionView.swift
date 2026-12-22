@@ -75,7 +75,7 @@ struct ConnectionView: View {
                 Text("Connect to Scope")
                     .font(.title3.weight(.semibold))
 
-                Text("Use your hosted remote to see agent updates from anywhere.")
+                Text("Open your online boards from anywhere, or boards on a computer on this network.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -203,7 +203,7 @@ private struct ManualEntrySheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("https://scope-hub.example.com", text: $addressText)
+                    TextField("https://scope-hub.fly.dev", text: $addressText)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -214,7 +214,7 @@ private struct ManualEntrySheet: View {
                     if let err = validationError {
                         Text(err).foregroundStyle(.red)
                     } else {
-                        Text("Use the hosted Scope hub that your desktop workspace syncs to.")
+                        Text("The address of the hub that keeps your online boards.")
                     }
                 }
 

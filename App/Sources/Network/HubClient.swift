@@ -1,9 +1,10 @@
 import CryptoKit
 import Foundation
+import Network
 import Security
 import os
 
-// ISO-8601 coding helper (`isoDates`) lives in ISODates.swift, shared with SyncWire.
+// ISO-8601 coding helper (`isoDates`) lives in ISODates.swift.
 
 // MARK: - HubClientError
 
@@ -17,7 +18,10 @@ enum HubClientError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .badStatus(401, _):
+            return "Your sign-in is no longer valid. Disconnect in Settings, then connect again with a new API key."
         case .badStatus(let code, let data):
+            if let reply = try? JSONDecoder().decode(HubErrorReply.self, from: data) { return reply.error }
             let body = String(data: data, encoding: .utf8) ?? "<binary>"
             return "HTTP \(code): \(body)"
         case .noData:
@@ -26,6 +30,17 @@ enum HubClientError: LocalizedError {
             return "You're offline. Try again when the network returns."
         }
     }
+
+    /// The hub answered, but only to say that it can't reach the online board.
+    var isBoardUnreachable: Bool {
+        guard case .badStatus(502, let data) = self else { return false }
+        return (try? JSONDecoder().decode(HubErrorReply.self, from: data))?.code == "HUB_UNREACHABLE"
+    }
+}
+
+private struct HubErrorReply: Decodable {
+    let error: String
+    let code: String?
 }
 
 // MARK: - HubTrustDelegate
@@ -35,9 +50,10 @@ enum HubClientError: LocalizedError {
 /// Policy:
 /// - If a CA fingerprint is pinned, the server's CA cert (or leaf, for self-signed
 ///   issuers) must match before the connection proceeds.
-/// - If no fingerprint is configured, any server cert is accepted
-///   (trust-on-first-use for local hubs that haven't been paired yet).
-private final class HubTrustDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+/// - If no fingerprint is configured, a hub on the local network may use any cert
+///   (trust-on-first-use for hubs that haven't been paired yet). A hub on the
+///   internet must have a valid one: it is sent the user's API key.
+final class HubTrustDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
 
     // Lock-guarded: the delegate callback runs on the URLSession queue while
     // HubClient (MainActor) updates the pinned fingerprint — guard against a race.
@@ -64,7 +80,10 @@ private final class HubTrustDelegate: NSObject, URLSessionDelegate, @unchecked S
         }
 
         guard let fingerprint = caFingerprint else {
-            // No pinned fingerprint — accept any cert (TOFU for local-network hubs).
+            guard Self.isLocalNetwork(challenge.protectionSpace.host) else {
+                completionHandler(.performDefaultHandling, nil)
+                return
+            }
             completionHandler(.useCredential, URLCredential(trust: serverTrust))
             return
         }
@@ -95,6 +114,22 @@ private final class HubTrustDelegate: NSObject, URLSessionDelegate, @unchecked S
         }
 
         completionHandler(.cancelAuthenticationChallenge, nil)
+    }
+
+    /// Loopback, `.local` names, and private or link-local addresses.
+    static func isLocalNetwork(_ host: String) -> Bool {
+        let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        if name == "localhost" || name.hasSuffix(".local") { return true }
+        if let v4 = IPv4Address(name) {
+            let b = [UInt8](v4.rawValue)
+            return b[0] == 127 || b[0] == 10 || (b[0] == 172 && (16...31).contains(b[1]))
+                || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254)
+        }
+        if let v6 = IPv6Address(name) {
+            let b = [UInt8](v6.rawValue)
+            return v6 == .loopback || b[0] & 0xfe == 0xfc || (b[0] == 0xfe && b[1] & 0xc0 == 0x80)
+        }
+        return false
     }
 }
 
@@ -221,6 +256,11 @@ final class HubClient {
         let req = request(method: "GET", path: path, query: query, body: nil)
         let data = try await execute(req)
         return try Self.decoder.decode(T.self, from: data)
+    }
+
+    /// The reply as sent, for callers that also keep a copy.
+    func getData(_ path: String) async throws -> Data {
+        try await execute(request(method: "GET", path: path, body: nil))
     }
 
     func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {

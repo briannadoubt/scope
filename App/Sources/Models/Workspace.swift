@@ -13,9 +13,21 @@ struct Workspace: Identifiable, Codable, Hashable {
     var description: String?
     /// Long-form markdown overview.
     var overview: String?
+    /// "online" or "local" from a hub on a computer; absent from a hosted hub,
+    /// where every board is online.
+    var kind: String?
+    /// The caller's role on an online board: owner, admin, member or viewer.
+    var role: String?
+    /// Set for an online board seen through a hub on a computer.
+    var online: OnlineState?
+
+    struct OnlineState: Codable, Hashable {
+        let url: String
+        let status: String
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, label, key, name, description, overview
+        case id, label, key, name, description, overview, kind, role, online
         case scopeDir = "scope_dir"
     }
 

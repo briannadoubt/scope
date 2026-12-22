@@ -13,7 +13,7 @@ struct RootView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        Group {
             if store.client == nil {
                 ConnectionView()
             } else if Self.forcedGraphView {
@@ -23,15 +23,12 @@ struct RootView: View {
             } else {
                 MainTabView()
             }
-            // Offline banner (SCP-93). Lives at the root so it appears over
-            // every connected screen — Board, Overview, History, Settings —
-            // without each having to opt in. Drops off-screen when the
-            // network returns; AppStore refreshes tickets on that edge.
-            VStack { OfflineBanner() ; Spacer(minLength: 0) }
-                .animation(.spring(response: 0.34, dampingFraction: 0.85),
-                           value: store.isOnline)
-                .allowsHitTesting(false)
         }
+        // Offline banner (SCP-93). Lives at the root so it appears on every
+        // connected screen without each having to opt in, and takes its own
+        // space so it never covers a title.
+        .safeAreaInset(edge: .top, spacing: 0) { OfflineBanner() }
+        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: store.isOnline)
     }
 }
 
@@ -78,19 +75,8 @@ private struct MainTabView: View {
     @ViewBuilder
     private var workspaceMenu: some View {
         Menu {
-            Section("Workspaces") {
-                ForEach(store.workspaces) { ws in
-                    Button {
-                        store.selectedWorkspace = ws
-                    } label: {
-                        if store.selectedWorkspace?.id == ws.id {
-                            Label(ws.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(ws.displayName)
-                        }
-                    }
-                }
-            }
+            boardSection("Online", store.workspaces.filter(store.isOnlineBoard))
+            boardSection("On the hub's computer", store.workspaces.filter { !store.isOnlineBoard($0) })
         } label: {
             HStack(spacing: 6) {
                 if let key = store.selectedWorkspace?.key, !key.isEmpty {
@@ -103,6 +89,25 @@ private struct MainTabView: View {
                 Text(store.selectedWorkspace?.displayName ?? "Workspace")
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func boardSection(_ title: LocalizedStringKey, _ boards: [Workspace]) -> some View {
+        if !boards.isEmpty {
+            Section(title) {
+                ForEach(boards) { ws in
+                    Button {
+                        store.selectedWorkspace = ws
+                    } label: {
+                        if store.selectedWorkspace?.id == ws.id {
+                            Label(ws.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(ws.displayName)
+                        }
+                    }
+                }
             }
         }
     }
@@ -131,7 +136,13 @@ struct WorkspaceOverviewView: View {
                             metadataRow(label: "Key", value: key)
                         }
                         metadataRow(label: "Name", value: ws.displayName)
-                        metadataRow(label: "Scope Dir", value: ws.scopeDir ?? "Hosted remote")
+                        metadataRow(label: "Kept", value: store.isOnlineBoard(ws) ? "Online" : "On the hub's computer")
+                        if let role = ws.role {
+                            metadataRow(label: "Your role", value: role.capitalized)
+                        }
+                        if let folder = ws.scopeDir {
+                            metadataRow(label: "Folder", value: folder)
+                        }
                     }
 
                     if let desc = ws.description, !desc.isEmpty {
@@ -278,8 +289,11 @@ struct SettingsView: View {
                 if let url = store.client?.baseURL {
                     LabeledContent("URL", value: url.absoluteString)
                 }
-                LabeledContent("Status", value: store.client?.isConnected == true ? "Connected" : "Disconnected")
-                LabeledContent("Remote Task Sync", value: remoteTaskSyncValue)
+                LabeledContent("Status", value: store.isOnline ? "Connected" : "Offline")
+                // Only for a hub whose folder still uses the older two-way sync.
+                if let meta = store.hubMeta, !meta.hosted, meta.remoteSyncStatus != .notConfigured {
+                    LabeledContent("Remote Task Sync", value: meta.remoteSyncDescription)
+                }
             }
 
             Section("Workspace") {
@@ -301,13 +315,6 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-    }
-
-    private var remoteTaskSyncValue: String {
-        if let meta = store.hubMeta {
-            return meta.remoteSyncDescription
-        }
-        return store.client == nil ? "Disconnected" : "Checking..."
     }
 }
 
