@@ -185,26 +185,9 @@ CREATE INDEX IF NOT EXISTS idx_agent_messages_thread
   ON agent_messages (tenant_id,thread_id,created_at,message_id);
 `;
 
-/**
- * Create every table/index if absent. Idempotent; safe on every boot.
- *
- * Wrapped in a transaction-scoped pg advisory lock so concurrent callers
- * (e.g. parallel test files sharing one database) serialize the DDL instead of
- * racing on `CREATE TABLE IF NOT EXISTS` — which can otherwise transiently fail
- * with "tuple concurrently updated" in the catalog (SCP-162). The lock is taken
- * on a dedicated client so BEGIN/lock/DDL/COMMIT share one connection.
- */
-export async function ensureSchema(clientOrPool) {
-  const isPool =
-    typeof clientOrPool.connect === 'function' &&
-    typeof clientOrPool.totalCount === 'number'; // a Pool, not a pooled Client
-
-  // Zero-DDL fast path (SCP-194): all six tables + the last-declared index
-  // present means the whole batch already ran — skip it. Concurrent boots
-  // re-running even IF-NOT-EXISTS DDL churn catalog locks against live data
-  // writes. NOTE: when adding DDL here, extend this probe to the newest object.
-  try {
-    const probe = (await clientOrPool.query(`
+/** Whether every table, column and index SCHEMA_SQL makes is already there. */
+async function schemaReady(db) {
+  return (await db.query(`
       SELECT to_regclass('public.events')           IS NOT NULL
          AND to_regclass('public.workspace')        IS NOT NULL
          AND to_regclass('public.tickets')          IS NOT NULL
@@ -223,9 +206,28 @@ export async function ensureSchema(clientOrPool) {
            WHERE table_schema = 'public'
              AND table_name = 'tickets'
              AND column_name = 'rank'
-         ) AS ok`)).rows[0].ok;
-    if (probe === true) return;
-  } catch { /* fall through to the full DDL path */ }
+         ) AS ok`)).rows[0].ok === true;
+}
+
+/**
+ * Create every table/index if absent. Idempotent; safe on every boot.
+ *
+ * Wrapped in a transaction-scoped pg advisory lock so concurrent callers
+ * (e.g. parallel test files sharing one database) serialize the DDL instead of
+ * racing on `CREATE TABLE IF NOT EXISTS` — which can otherwise transiently fail
+ * with "tuple concurrently updated" in the catalog (SCP-162). The lock is taken
+ * on a dedicated client so BEGIN/lock/DDL/COMMIT share one connection.
+ */
+export async function ensureSchema(clientOrPool) {
+  const isPool =
+    typeof clientOrPool.connect === 'function' &&
+    typeof clientOrPool.totalCount === 'number'; // a Pool, not a pooled Client
+
+  // Zero-DDL fast path (SCP-194): all six tables + the last-declared index
+  // present means the whole batch already ran — skip it. Concurrent boots
+  // re-running even IF-NOT-EXISTS DDL churn catalog locks against live data
+  // writes. NOTE: when adding DDL here, extend this probe to the newest object.
+  if (await schemaReady(clientOrPool).catch(() => false)) return;
 
   for (let attempt = 1; ; attempt++) {
     const db = isPool ? await clientOrPool.connect() : clientOrPool;
@@ -233,7 +235,8 @@ export async function ensureSchema(clientOrPool) {
       await db.query('BEGIN');
       // Stable advisory lock serializes concurrent ensureSchema DDL.
       await db.query('SELECT pg_advisory_xact_lock(826349001)');
-      await db.query(SCHEMA_SQL);
+      // Someone else may have finished it while this waited for the lock.
+      if (!(await schemaReady(db))) await db.query(SCHEMA_SQL);
       await db.query('COMMIT');
       return;
     } catch (err) {
