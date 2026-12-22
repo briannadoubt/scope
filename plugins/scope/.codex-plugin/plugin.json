@@ -1,7 +1,7 @@
 {
   "name": "scope",
-  "version": "0.2.0",
-  "description": "Plan, track, coordinate, and review work with the Scope local-first kanban from Codex.",
+  "version": "0.4.0",
+  "description": "Plan, track and coordinate work on Scope boards, on this computer or online.",
   "author": {
     "name": "Brianna Doubt",
     "url": "https://github.com/briannadoubt"
@@ -20,11 +20,11 @@
   ],
   "skills": "./skills/",
   "apps": "./.app.json",
-  "mcpServers": "./.mcp.json",
+  "mcpServers": "./codex.mcp.json",
   "interface": {
     "displayName": "Scope",
-    "shortDescription": "Live kanban planning for Codex work.",
-    "longDescription": "Scope gives Codex comprehensive project-planning workflows, direct ticket operations, inline board UI, and a sidebar-style workspace view backed by the local Scope CLI and web UI.",
+    "shortDescription": "Kanban boards for agent work, local or online.",
+    "longDescription": "Scope gives agents a kanban board: plan work, claim tickets, record decisions and hand off. It works on local boards and online boards, with an inline board and a sidebar view.",
     "developerName": "Brianna Doubt",
     "category": "Developer tools",
     "capabilities": [

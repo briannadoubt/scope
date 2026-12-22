@@ -12,10 +12,10 @@ Use Scope as the durable handoff record for branch and PR state.
 Commands:
 
 ```bash
-scope branch SCP-123 codex/feature-name --in-progress
+scope branch SCP-123 feature-name --in-progress
 scope pr SCP-123 https://github.com/owner/repo/pull/42 --in-review
-scope comment SCP-123 "Ready for review. Tests: npm test." --by codex
-scope status SCP-123 done --by codex
+scope comment SCP-123 "Ready for review. Tests: npm test." --by AGENT_ID
+scope status SCP-123 done --by AGENT_ID
 ```
 
 If no PR exists, comment with the branch name, verification run, and any known

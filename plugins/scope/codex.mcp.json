@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "scope": {
+      "command": "scope",
+      "args": [
+        "mcp"
+      ],
+      "tool_timeout_sec": 130
+    },
+    "scope-online": {
+      "url": "https://scope-hub.fly.dev/mcp"
+    }
+  }
+}

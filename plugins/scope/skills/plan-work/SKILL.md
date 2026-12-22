@@ -22,7 +22,7 @@ Read `../../references/guardrails.md` and `../../references/cli-recipes.md`.
 Prefer an atomic batch:
 
 ```bash
-cat plan.json | scope batch --by codex
+cat plan.json | scope batch --by AGENT_ID
 ```
 
 Keep titles short enough to scan on the board. Put implementation notes in

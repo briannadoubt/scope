@@ -1,6 +1,6 @@
 ---
 name: multi-agent
-description: Coordinate multiple Codex agents working in one Scope workspace. Use when tasks are parallelized, handed off, blocked, or updated by several agents.
+description: Coordinate multiple agents working in one Scope workspace. Use when tasks are parallelized, handed off, blocked, or updated by several agents.
 metadata:
   short-description: Coordinate agents with Scope
 ---

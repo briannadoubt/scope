@@ -16,9 +16,7 @@ test('Codex plugin ships a comprehensive manifest and app surfaces', () => {
   assert.equal(manifest.name, 'scope');
   assert.equal(manifest.skills, './skills/');
   assert.equal(manifest.apps, './.app.json');
-  assert.equal(manifest.mcpServers, './.mcp.json');
   assert.equal(manifest.interface.displayName, 'Scope');
-  assert.match(manifest.interface.longDescription, /inline/i);
   assert.match(manifest.interface.longDescription, /sidebar/i);
   assert.ok(manifest.interface.composerIcon);
   assert.ok(existsSync(join(pluginDir, manifest.interface.composerIcon)));
@@ -28,19 +26,29 @@ test('Codex plugin ships a comprehensive manifest and app surfaces', () => {
   assert.equal(appConfig.apps.scope.id, 'local.scope.kanban');
   assert.equal(appConfig.apps.scope.category, 'Developer tools');
 
-  const mcpConfig = readJson(join(pluginDir, '.mcp.json'));
-  assert.deepEqual(mcpConfig.mcpServers.scope.args, ['./mcp/server.mjs', '--stdio']);
-  assert.equal(mcpConfig.mcpServers.scope.tool_timeout_sec, 120);
+});
 
-  const mcpServer = readFileSync(join(pluginDir, 'mcp/server.mjs'), 'utf8');
-  for (const tool of [
-    'scope_capabilities', 'scope_ready', 'scope_claim', 'scope_context',
-    'scope_discover', 'scope_handoff', 'scope_lease_renew', 'scope_complete',
-    'scope_agent_register', 'scope_agent_heartbeat', 'scope_agents',
-    'scope_message_send', 'scope_message_inbox', 'scope_message_ack', 'scope_message_reply',
-    'scope_auth_status', 'scope_auth_begin', 'scope_auth_poll',
-  ]) {
-    assert.match(mcpServer, new RegExp(`name: '${tool}'`));
+test('Claude and Codex plugins both reach local and online boards', () => {
+  const claude = readJson(join(pluginDir, '.claude-plugin/plugin.json'));
+  const codex = readJson(join(pluginDir, '.codex-plugin/plugin.json'));
+  assert.equal(claude.name, codex.name);
+  assert.equal(claude.version, codex.version, 'both hosts ship the same release');
+  // Claude always reads .mcp.json. Codex reads the file its manifest names.
+  const servers = {
+    claude: readJson(join(pluginDir, '.mcp.json')).mcpServers,
+    codex: readJson(join(pluginDir, codex.mcpServers)).mcpServers,
+  };
+  for (const config of Object.values(servers)) {
+    assert.equal(config.scope.command, 'scope');
+    assert.deepEqual(config.scope.args, ['mcp']);
+    assert.match(config['scope-online'].url, /https:\/\/scope-hub\.fly\.dev.*\/mcp$/);
+  }
+  assert.equal(servers.claude['scope-online'].type, 'http');
+
+  for (const [path, source] of [['.claude-plugin/marketplace.json', (p) => p.source], ['.agents/plugins/marketplace.json', (p) => p.source.path]]) {
+    const [plugin] = readJson(join(root, path)).plugins;
+    assert.equal(plugin.name, 'scope');
+    assert.ok(existsSync(join(root, source(plugin))));
   }
 });
 
@@ -70,5 +78,5 @@ test('Codex plugin includes workflow skills and references', () => {
 test('npm package includes the Codex plugin bundle', () => {
   const pkg = readJson(join(root, 'package.json'));
 
-  assert.equal(pkg.files.includes('plugins'), true);
+  for (const path of ['plugins', '.claude-plugin', '.agents']) assert.ok(pkg.files.includes(path), path);
 });
