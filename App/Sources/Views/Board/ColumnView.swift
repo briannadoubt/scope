@@ -4,8 +4,11 @@ struct ColumnView: View {
 
     let column: BoardColumn
     let tickets: [Ticket]
-    let flow: [TicketStatus]
+    let columns: [BoardColumn]
     let onTap: (Ticket) -> Void
+    let onMove: (Ticket.ID, TicketStatus) -> Void
+
+    @State private var isDropTarget = false
 
     private static let columnWidth: CGFloat = 300
 
@@ -42,13 +45,10 @@ struct ColumnView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 8) {
                     ForEach(tickets) { ticket in
-                        // Horizontal swipe → advance/regress status (SCP-92).
-                        // SwipeCardContainer reveals a destructive-style label
-                        // during the gesture and commits on release past the
-                        // threshold; the resulting SSE update animates the
-                        // card into its new column.
-                        SwipeCardContainer(ticket: ticket, flow: flow) {
+                        MovableCard(ticket: ticket, columns: columns) {
                             onTap(ticket)
+                        } onMove: { status in
+                            onMove(ticket.id, status)
                         }
                     }
 
@@ -66,7 +66,18 @@ struct ColumnView: View {
         .frame(width: Self.columnWidth)
         .background(Color(uiColor: .secondarySystemBackground),
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(column.accentColor, lineWidth: 2)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first else { return false }
+            onMove(id, column.status)
+            return true
+        } isTargeted: { isDropTarget = $0 }
     }
 }
 

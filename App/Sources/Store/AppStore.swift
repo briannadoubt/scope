@@ -322,6 +322,13 @@ final class AppStore {
         }
     }
 
+    /// Move a card to another column. Ignores a card that is already there, and
+    /// anything dropped on the board that isn't one of its tickets.
+    func moveTicket(_ id: Ticket.ID, to status: TicketStatus) async throws {
+        guard let ticket = tickets.first(where: { $0.id == id }), ticket.status != status else { return }
+        try await updateTicket(id, update: TicketUpdate(status: status))
+    }
+
     func createTicket(_ create: CreateTicket) async throws -> Ticket {
         guard let client else {
             throw HubClientError.noData

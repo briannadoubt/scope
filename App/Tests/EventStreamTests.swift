@@ -284,6 +284,20 @@ final class OnlineBoardTests: XCTestCase {
     }
 
     @MainActor
+    func testMovingACardChangesItsStatusOnce() async throws {
+        let store = await open()
+        StubURLProtocol.requestedKeys = []
+        try await store.moveTicket("GRDN-1", to: .todo) // already there
+        try await store.moveTicket("text from another app", to: .done)
+        XCTAssertEqual(StubURLProtocol.requestedKeys, [])
+
+        StubURLProtocol.responses["PATCH /api/tickets/GRDN-1?workspace=t1"] = #"{"id":"GRDN-1","title":"Plant list","type":"story","status":"done","priority":"medium","labels":[],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z"}"#
+        try await store.moveTicket("GRDN-1", to: .done)
+        XCTAssertEqual(StubURLProtocol.requestedKeys.count, 1)
+        XCTAssertEqual(store.tickets.map(\.status), [.done])
+    }
+
+    @MainActor
     func testRejectedSignInAndViewersCannotEdit() async {
         _ = await open()
         StubURLProtocol.status = 401
