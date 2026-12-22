@@ -107,7 +107,7 @@ import {
   listProjects, listProjectBoards, createProjectBoard, readBoard,
   renameProject, updateProjectBoard, archiveProject,
 } from './auth_hosted/tenant-board.js';
-import { ensureReplica, refreshReplica, flushReplica, closeAllReplicas, evictReplica } from './auth_hosted/tenant-replica.js';
+import { ensureReplica, refreshReplica, mutateReplica, closeAllReplicas, evictReplica } from './auth_hosted/tenant-replica.js';
 import { uploadEvents, pullEvents, existingEventIds } from './pg/store.js';
 import { serverError } from './http-errors.js';
 import { resolveBinding, probeRemote, collabProxyRouter } from './remote-client.js';
@@ -120,6 +120,32 @@ import { PROTOCOL_VERSION } from './protocol.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8'));
+
+/**
+ * Run the rest of the middleware chain as one saved change (SCP-355). The route
+ * handler's JSON reply is captured and only sent once `save` resolves, so a
+ * client is never told a change worked when it was not stored. An error reply
+ * undoes anything the handler wrote.
+ */
+async function saveThenRespond(res, next, save) {
+  const sendJson = res.json;
+  let body;
+  let captured = false;
+  const rejected = new Error('request rejected');
+  res.json = (value) => { body = value; captured = true; return res; };
+  try {
+    await save(() => {
+      next();
+      if (!captured && !res.writableEnded) throw new Error('hosted mutation handlers must reply synchronously');
+      if (res.statusCode >= 400) throw rejected;
+    });
+  } catch (error) {
+    if (error !== rejected) throw error;
+  } finally {
+    res.json = sendJson;
+  }
+  if (captured) res.json(body);
+}
 
 /**
  * Start the local hub server.
@@ -569,9 +595,9 @@ export async function startServer({
     // Replica gate (SCP-186): every OTHER /api route — the entire existing REST
     // surface (tickets, relations, comments, history, search, board variants,
     // batch) — serves the caller's tenant via a local replica of the tenant's
-    // canonical PG event log. GET needs >=viewer, mutations >=member. The
-    // replica is refreshed (pull) before the handler and flushed (push) after a
-    // mutation responds; uploadEvents' idempotency makes crash-retries safe.
+    // canonical PG event log. GET needs >=viewer, mutations >=member. A read
+    // refreshes the replica first. A mutation runs inside mutateReplica, and its
+    // response is held back until the change has committed (SCP-355).
     app.use('/api', (req, res, next) => {
       if (req.path === '/meta') return next(); // tenant-free: served generically
       const min = req.method === 'GET' ? 'viewer' : 'member';
@@ -589,23 +615,18 @@ export async function startServer({
             }
           }
           const rep = await ensureReplica(pool, req.tenantId);
-          await refreshReplica(pool, rep);
           req.tenantReplica = { id: req.tenantId, scope_dir: rep.scopeDir, db: rep.db, label: 'project' };
-          if (req.method !== 'GET') {
-            res.on('finish', () => {
-              flushReplica(pool, rep)
-                .then((r) => {
-                  if (r.pushed) {
-                    recordEvents(pool, req.tenantId, r.pushed).catch(() => {});
-                    announce(req.tenantId, rep.cursor); // other nodes' viewers
-                  }
-                })
-                .catch((e) => {
-                  if (!quiet) process.stderr.write(`[hub] tenant flush failed (${req.tenantId}): ${e.message}\n`);
-                });
-            });
+          if (req.method === 'GET') {
+            await refreshReplica(pool, rep);
+            return next();
           }
-          next();
+          await saveThenRespond(res, next, async (handler) => {
+            const result = await mutateReplica(pool, rep, handler);
+            if (result.saved) {
+              recordEvents(pool, req.tenantId, result.saved).catch(() => {});
+              announce(req.tenantId, result.cursor); // other nodes' viewers
+            }
+          });
         } catch (e) {
           serverError(res, e);
         }

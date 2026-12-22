@@ -76,7 +76,10 @@ export const SOFT_WARN_RATIO = 0.8;
 
 /** Create the quota tables. Idempotent; safe on boot alongside ensureSchema. */
 export async function ensureQuotaSchema(clientOrPool) {
-  await clientOrPool.query(QUOTA_SCHEMA_SQL);
+  // CREATE TABLE IF NOT EXISTS still fails when two hubs create the same table at
+  // once, so take the schema lock. A multi-statement query is one transaction,
+  // which holds the lock until every table exists.
+  await clientOrPool.query(`SELECT pg_advisory_xact_lock(826349001);\n${QUOTA_SCHEMA_SQL}`);
 }
 
 /** Drop quota tables (tests only). */
