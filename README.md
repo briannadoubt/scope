@@ -90,6 +90,8 @@ trusted by the keychain.
 - **iOS app** — SwiftUI client that discovers the hub over Bonjour, pairs via
   mTLS, and renders the same board + ticket detail + live updates. Lives in
   `App/` in this repo.
+- **Android app** — the same features in Kotlin and Compose, for phones,
+  foldables and tablets. Build it from `Android/` in this repo.
 
 ## The web UI
 
@@ -598,6 +600,7 @@ npm run release 1.0.0      # explicit
 │   ├── format.js             # terminal table / board renderers
 │   └── web/                  # vanilla-JS SPA (no build step)
 ├── App/                      # SwiftUI iOS client
+├── Android/                  # Kotlin + Compose Android client
 ├── skills/                   # agent skills (Claude / Codex / Cursor)
 ├── Formula/scope.rb          # Homebrew formula
 ├── .github/workflows/        # tag-driven release

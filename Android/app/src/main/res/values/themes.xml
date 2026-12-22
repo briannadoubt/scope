@@ -1,0 +1,7 @@
+<resources>
+    <color name="window">#F7F8FA</color>
+    <color name="icon_background">#0D0E12</color>
+    <style name="Theme.Scope" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>
