@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { useOwnDatabase } from './own-database.js';
 
 import { ensureSchema } from '../src/pg/schema.js';
 import { applyRls, withTenant, RLS_TABLES } from '../src/pg/rls.js'; // eslint-disable-line no-unused-vars
@@ -27,6 +28,7 @@ try {
   await c.connect(); await c.end(); available = true;
 } catch { /* skip */ }
 const skip = available ? false : 'no Postgres reachable (run: docker compose up -d)';
+const dropDatabase = skip ? null : await useOwnDatabase('rls');
 
 const A = 'rls_tenant_a';
 const B = 'rls_tenant_b';
@@ -122,4 +124,5 @@ test.after(async () => {
   } catch { /* best effort */ }
   if (appPool) await appPool.end();
   await closePool();
+  await dropDatabase?.();
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { useOwnDatabase } from './own-database.js';
 
 import { ensureSchema } from '../src/pg/schema.js';
 import { getPool, closePool, pgUrl } from '../src/pg/pool.js';
@@ -27,6 +28,7 @@ try {
   /* no Postgres reachable — skip */
 }
 const skip = available ? false : 'no Postgres reachable (run: docker compose up -d)';
+const dropDatabase = skip ? null : await useOwnDatabase('schema');
 
 test('ensureSchema creates the canonical log + cache tables (idempotent)', { skip }, async () => {
   const pool = getPool();
@@ -106,4 +108,5 @@ test('tenant scoping: a query filtered by tenant_id never sees another tenant ro
 // unique tenant_ids + per-tenant cleanup. ensureSchema is idempotent.
 test.after(async () => {
   if (available) await closePool();
+  await dropDatabase?.();
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { useOwnDatabase } from './own-database.js';
 
 import { createTempScope } from './helpers.js';
 import { updateWorkspace, createTicket, updateTicket } from '../src/repo.js';
@@ -38,6 +39,7 @@ try {
   await c.connect(); await c.end(); available = true;
 } catch { /* skip */ }
 const skip = available ? false : 'no Postgres reachable (run: docker compose up -d)';
+const dropDatabase = skip ? null : await useOwnDatabase('rlslive');
 
 const A = 'rlslive_tenant_a';
 const B = 'rlslive_tenant_b';
@@ -256,4 +258,5 @@ test.after(async () => {
     await pool.query(`REVOKE CREATE ON SCHEMA public FROM "${ROLE}"`);
   } catch { /* best effort */ }
   await closePool();
+  await dropDatabase?.();
 });

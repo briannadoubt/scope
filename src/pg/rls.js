@@ -99,6 +99,39 @@ export function appRole() {
   return role;
 }
 
+/** Whether the rules, and the app role's grants if there is one, are in place. */
+async function rlsReady(db, role) {
+  const applied = (await db.query(
+    `SELECT count(*)::int AS forced
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname='public' AND c.relname = ANY($1)
+        AND c.relrowsecurity AND c.relforcerowsecurity`,
+    [RLS_TABLES]
+  )).rows[0].forced === RLS_TABLES.length;
+  const policies = (await db.query(
+    `SELECT count(*)::int AS n FROM pg_policies
+      WHERE schemaname='public' AND tablename = ANY($1)`,
+    [RLS_TABLES]
+  )).rows[0].n >= RLS_TABLES.length;
+  let granted = true;
+  if (role) {
+    granted = (await db.query(
+      `SELECT bool_and(has_table_privilege($2, 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE')) AS ok
+         FROM unnest($1::text[]) AS t`,
+      [RLS_TABLES, role]
+    )).rows[0].ok === true;
+    // Also require USAGE on the events seq (SCP-226) — inserts call nextval();
+    // without this the fast path would skip and INSERTs 'permission denied'.
+    if (granted) {
+      granted = (await db.query(
+        `SELECT has_sequence_privilege($1, 'public.events_seq_seq', 'USAGE') AS ok`,
+        [role]
+      )).rows[0].ok === true;
+    }
+  }
+  return applied && policies && granted;
+}
+
 /**
  * One-call boot setup (SCP-189): install/refresh the RLS policies on every
  * tenant-scoped table and, when SCOPE_PG_APP_ROLE is configured, grant that role
@@ -124,37 +157,7 @@ export async function ensureRls(clientOrPool) {
   // deploys) — re-running it on every boot deadlocked with other processes'
   // data writes, surfacing as transient 500s. NOTE: if RLS_SQL grows new
   // objects, extend this check to cover them or stale fast-paths will skip.
-  try {
-    const applied = (await clientOrPool.query(
-      `SELECT count(*)::int AS forced
-         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname='public' AND c.relname = ANY($1)
-          AND c.relrowsecurity AND c.relforcerowsecurity`,
-      [RLS_TABLES]
-    )).rows[0].forced === RLS_TABLES.length;
-    const policies = (await clientOrPool.query(
-      `SELECT count(*)::int AS n FROM pg_policies
-        WHERE schemaname='public' AND tablename = ANY($1)`,
-      [RLS_TABLES]
-    )).rows[0].n >= RLS_TABLES.length;
-    let granted = true;
-    if (role) {
-      granted = (await clientOrPool.query(
-        `SELECT bool_and(has_table_privilege($2, 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE')) AS ok
-           FROM unnest($1::text[]) AS t`,
-        [RLS_TABLES, role]
-      )).rows[0].ok === true;
-      // Also require USAGE on the events seq (SCP-226) — inserts call nextval();
-      // without this the fast path would skip and INSERTs 'permission denied'.
-      if (granted) {
-        granted = (await clientOrPool.query(
-          `SELECT has_sequence_privilege($1, 'public.events_seq_seq', 'USAGE') AS ok`,
-          [role]
-        )).rows[0].ok === true;
-      }
-    }
-    if (applied && policies && granted) return;
-  } catch { /* fall through to the full DDL path */ }
+  if (await rlsReady(clientOrPool, role).catch(() => false)) return;
 
   for (let attempt = 1; ; attempt++) {
     const db = isPool ? await clientOrPool.connect() : clientOrPool;
@@ -162,6 +165,8 @@ export async function ensureRls(clientOrPool) {
       await db.query('BEGIN');
       // Same lock id as ensureSchema — RLS DDL serializes with schema DDL too.
       await db.query('SELECT pg_advisory_xact_lock(826349001)');
+      // Someone else may have finished it while this waited for the lock.
+      if (await rlsReady(db, role)) { await db.query('COMMIT'); return; }
       await db.query(RLS_SQL);
       if (role) {
         await db.query(`GRANT USAGE ON SCHEMA public TO "${role}"`);
