@@ -125,8 +125,10 @@ Two layers:
 
 ### Turn on backups and alerts
 
-1. Create a private bucket on any S3-compatible service. Turn on versioning, and
-   a rule that deletes files after 90 days. This repository is public, so
+1. Create a private bucket on any S3-compatible service, with a rule that deletes
+   files after 90 days. With `fly storage create`, run it **outside this
+   repository**: inside it, Fly also gives the hub the bucket's keys and restarts
+   it, and the hub must not be able to delete backups. This repository is public, so
    backups must never be uploaded as workflow artifacts.
 2. Create a token that can only open SSH to the database app:
    ```sh

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.11.0
+
 ### Added
 
 - **Online boards.** A folder's board is now either local or online. Use
