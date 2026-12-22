@@ -19,7 +19,17 @@ struct TicketDetailView: View {
     /// editing to allow a clean Cancel.
     private let original: Ticket
 
-    init(ticket: Ticket) { original = ticket }
+    /// Closes the ticket when it isn't in something `dismiss` can close.
+    private let onClose: (() -> Void)?
+
+    init(ticket: Ticket, onClose: (() -> Void)? = nil) {
+        original = ticket
+        self.onClose = onClose
+    }
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
 
     /// The live copy, so edits made here or elsewhere show at once.
     private var ticket: Ticket { store.tickets.first { $0.id == original.id } ?? original }
@@ -55,7 +65,7 @@ struct TicketDetailView: View {
         ZStack {
             content
                 .navigationTitle(isEditing ? "Edit Ticket" : ticket.title)
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineTitle()
                 .toolbar { toolbarContent }
                 .confirmationDialog(
                     "Delete Ticket",
@@ -144,8 +154,7 @@ struct TicketDetailView: View {
             Section("Assignee") {
                 if isEditing {
                     TextField("Username or email", text: $draftAssignee)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .exactInput()
                 } else if let assignee = ticket.assignee, !assignee.isEmpty {
                     Text(assignee)
                 } else {
@@ -157,8 +166,7 @@ struct TicketDetailView: View {
             // ── Description ───────────────────────────────────────────
             Section("Description") {
                 if isEditing {
-                    TextEditor(text: $draftDescription)
-                        .frame(minHeight: 120)
+                    LongTextField(prompt: "Description", text: $draftDescription)
                 } else if let desc = ticket.description, !desc.isEmpty {
                     // Markdown prose + inline Mermaid blocks (matches the
                     // web UI's renderer — see MarkdownView for the splitter
@@ -211,6 +219,7 @@ struct TicketDetailView: View {
                 .disabled(isSaving || !store.canEdit)
             }
         }
+        .groupedForm()
         .disabled(isSaving)
     }
 
@@ -229,7 +238,10 @@ struct TicketDetailView: View {
                     .disabled(isSaving)
             }
         } else {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close", systemImage: "xmark", action: close)
+            }
+            ToolbarItem(placement: .trailingBar) {
                 Button("Edit") { beginEditing() }
                     .disabled(!store.canEdit)
             }
@@ -320,7 +332,7 @@ struct TicketDetailView: View {
             defer { isSaving = false }
             do {
                 try await store.deleteTicket(ticket.id)
-                dismiss()
+                close()
             } catch {
                 saveError = error.localizedDescription
             }

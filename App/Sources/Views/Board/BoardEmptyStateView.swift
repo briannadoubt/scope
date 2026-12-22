@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// Empty-state shown on the board when the active workspace has no tickets.
 ///
@@ -42,6 +41,7 @@ struct BoardEmptyStateView: View {
             }
 
             VStack(spacing: 10) {
+                if Device.canCopy {
                 Button {
                     copyAgentPrompt()
                 } label: {
@@ -56,7 +56,10 @@ struct BoardEmptyStateView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .animation(.easeInOut(duration: 0.18), value: didCopyPrompt)
+                #if os(iOS)
                 .sensoryFeedback(.success, trigger: didCopyPrompt) { _, new in new }
+                #endif
+                }
 
                 Button {
                     onAddManually()
@@ -101,7 +104,7 @@ struct BoardEmptyStateView: View {
     // MARK: - Actions
 
     private func copyAgentPrompt() {
-        UIPasteboard.general.string = starterPrompt
+        Device.copy(starterPrompt)
         didCopyPrompt = true
         Task {
             try? await Task.sleep(for: .seconds(2))

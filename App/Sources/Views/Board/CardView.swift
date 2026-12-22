@@ -6,6 +6,16 @@ struct CardView: View {
     let onTap: () -> Void
 
     var body: some View {
+        #if os(tvOS)
+        // The remote can only reach things that take focus.
+        Button(action: onTap) { face }
+            .buttonStyle(.card)
+        #else
+        face.onTapGesture { onTap() }
+        #endif
+    }
+
+    private var face: some View {
         VStack(alignment: .leading, spacing: 8) {
             // MARK: Title
             Text(ticket.title)
@@ -19,9 +29,8 @@ struct CardView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .onTapGesture { onTap() }
     }
 }
 
@@ -32,18 +41,32 @@ struct CardView: View {
 struct TicketBadges: View {
     let ticket: Ticket
 
+    /// Colored text is hard to read on Vision Pro's and Apple TV's see-through
+    /// panels, so there only the badge behind it is colored.
+    private static let isOnGlass: Bool = {
+        #if os(visionOS) || os(tvOS)
+        true
+        #else
+        false
+        #endif
+    }()
+
     var body: some View {
         HStack(spacing: 6) {
             Label(ticket.priority.displayName, systemImage: ticket.priority.systemImage)
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(ticket.priority.foregroundColor)
+                .foregroundStyle(Self.isOnGlass ? .primary : ticket.priority.foregroundColor)
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(ticket.priority.backgroundColor, in: Capsule())
+                .background(Self.isOnGlass ? ticket.priority.foregroundColor.opacity(0.6) : ticket.priority.backgroundColor, in: Capsule())
 
             Label(ticket.type.displayName, systemImage: ticket.type.systemImage)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(.quaternary, in: Capsule())
@@ -83,10 +106,10 @@ extension TicketPriority {
 
     var backgroundColor: Color {
         switch self {
-        case .low:    Color(.systemGray5)
-        case .medium: Color(.systemBlue).opacity(0.15)
-        case .high:   Color(.systemOrange).opacity(0.15)
-        case .urgent: Color(.systemRed).opacity(0.15)
+        case .low:    Color.gray.opacity(0.2)
+        case .medium: Color.blue.opacity(0.15)
+        case .high:   Color.orange.opacity(0.15)
+        case .urgent: Color.red.opacity(0.15)
         }
     }
 }

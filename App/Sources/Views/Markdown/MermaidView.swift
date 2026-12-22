@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(WebKit)
 import WebKit
+#endif
 
 /// Renders a single Mermaid diagram inside a `WKWebView`, with the same
 /// pinned `mermaid@11` build the web UI uses (jsdelivr CDN, strict security,
@@ -21,6 +23,7 @@ struct MermaidView: View {
     @State private var didFail: Bool = false
 
     var body: some View {
+        #if canImport(WebKit)
         if didFail {
             FallbackCodeBlock(source: source, note: "mermaid (offline — showing source)")
         } else {
@@ -30,16 +33,27 @@ struct MermaidView: View {
                 onFail:   { didFail = true }
             )
             .frame(height: measuredHeight)
-            .background(Color(uiColor: .secondarySystemBackground),
+            .background(Color.panel,
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .accessibilityLabel("Mermaid diagram")
         }
+        #else
+        // Apple TV and Apple Watch have no web view to draw the diagram in.
+        FallbackCodeBlock(source: source, note: "mermaid")
+        #endif
     }
 }
 
-// MARK: - UIViewRepresentable bridge
+// MARK: - Web view
 
-private struct MermaidWebView: UIViewRepresentable {
+#if canImport(WebKit)
+#if os(macOS)
+private typealias PlatformViewRepresentable = NSViewRepresentable
+#else
+private typealias PlatformViewRepresentable = UIViewRepresentable
+#endif
+
+private struct MermaidWebView: PlatformViewRepresentable {
     let source: String
     let onHeight: (CGFloat) -> Void
     let onFail: () -> Void
@@ -48,7 +62,17 @@ private struct MermaidWebView: UIViewRepresentable {
         Coordinator(onHeight: onHeight, onFail: onFail)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    #if os(macOS)
+    func makeNSView(context: Context) -> WKWebView { makeWebView(context) }
+    func updateNSView(_ web: WKWebView, context: Context) { load(web) }
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) { stopListening(web) }
+    #else
+    func makeUIView(context: Context) -> WKWebView { makeWebView(context) }
+    func updateUIView(_ web: WKWebView, context: Context) { load(web) }
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) { stopListening(web) }
+    #endif
+
+    private func makeWebView(_ context: Context) -> WKWebView {
         let userContent = WKUserContentController()
         // Two message channels: one carries the rendered SVG's height
         // (success path), the other tells us mermaid couldn't load (failure
@@ -61,21 +85,25 @@ private struct MermaidWebView: UIViewRepresentable {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let web = WKWebView(frame: .zero, configuration: cfg)
+        #if os(macOS)
+        web.underPageBackgroundColor = .clear
+        #else
         web.scrollView.isScrollEnabled = false
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         web.scrollView.bounces = false
-        // Defer initial render to updateUIView so we can rebuild the HTML
+        #endif
+        // The first render happens in load(_:) so we can rebuild the HTML
         // whenever `source` changes (e.g. user edits the description).
         return web
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) {
+    func load(_ web: WKWebView) {
         web.loadHTMLString(html(for: source), baseURL: URL(string: "https://localhost/"))
     }
 
-    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+    private static func stopListening(_ web: WKWebView) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "height")
         web.configuration.userContentController.removeScriptMessageHandler(forName: "fail")
     }
@@ -165,6 +193,8 @@ private struct MermaidWebView: UIViewRepresentable {
     }
 }
 
+#endif
+
 // MARK: - Fallback code block (used when mermaid can't render)
 
 struct FallbackCodeBlock: View {
@@ -183,9 +213,9 @@ struct FallbackCodeBlock: View {
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(Color(uiColor: .secondarySystemBackground),
+                .background(Color.panel,
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .textSelection(.enabled)
+                .selectableText()
         }
     }
 }

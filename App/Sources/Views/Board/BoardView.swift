@@ -8,7 +8,8 @@ struct BoardView: View {
 
     @State private var eventStream: EventStream?
     @State private var showNewTicketSheet: Bool = false
-    @State private var selectedTicket: Ticket? = nil
+    @Binding var selectedTicket: Ticket?
+    @Environment(\.horizontalSizeClass) private var width
     @State private var moveError: String?
 
     // MARK: Search
@@ -24,7 +25,8 @@ struct BoardView: View {
 
     private var navigationTitle: String {
         guard let ws = workspace else { return "Board" }
-        if let key = ws.key, !key.isEmpty {
+        // In a wide window the board picker beside the title shows the key.
+        if width != .regular, let key = ws.key, !key.isEmpty {
             return "\(key) · \(ws.displayName)"
         }
         return ws.displayName
@@ -60,14 +62,17 @@ struct BoardView: View {
             }
         }
         .navigationTitle(navigationTitle)
+        #if !os(tvOS)
+        // On Apple TV search is a tab of its own: its keyboard takes half the screen.
         .searchable(
             text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .automatic),
+            placement: .board,
             prompt: "Search tickets, comments, @assignee…"
         )
+        #endif
         .task(id: searchText) { await runSearch() }
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .newTicket(isWide: width == .regular)) {
                 Button("New", systemImage: "plus") {
                     showNewTicketSheet = true
                 }
@@ -76,11 +81,7 @@ struct BoardView: View {
         }
         .sheet(isPresented: $showNewTicketSheet) {
             NewTicketView()
-        }
-        .sheet(item: $selectedTicket) { ticket in
-            NavigationStack {
-                TicketDetailView(ticket: ticket)
-            }
+                .sheetSize()
         }
         .task(id: workspace?.id) {
             guard workspace != nil else { return }
@@ -186,7 +187,9 @@ struct BoardView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        #if !os(tvOS)
                         .listRowSeparator(.hidden)
+                        #endif
                 }
             }
             .listStyle(.plain)
@@ -244,6 +247,128 @@ struct BoardView: View {
         }
         eventStream = stream
         stream.connect(workspaceId: client.workspaceId)
+    }
+}
+
+private extension SearchFieldPlacement {
+    static var board: SearchFieldPlacement {
+        #if os(iOS) || os(visionOS)
+        .navigationBarDrawer(displayMode: .automatic)
+        #else
+        .automatic
+        #endif
+    }
+}
+
+private extension ToolbarItemPlacement {
+    static func newTicket(isWide: Bool) -> ToolbarItemPlacement {
+        #if os(iOS)
+        if #available(iOS 27, *), isWide { return .topBarPinnedTrailing }
+        #endif
+        return .trailingBar
+    }
+}
+
+/// The board picker. iPad's tab bar leaves little room beside it, so there the
+/// picker is pinned to the end of the bar, where it can't be hidden in a menu.
+struct BoardPickerItem<Label: View>: ToolbarContent {
+    var isWide = false
+    @ViewBuilder let label: Label
+
+    var body: some ToolbarContent {
+        #if os(iOS)
+        if #available(iOS 27, *), isWide {
+            ToolbarItem(placement: .topBarPinnedTrailing) { label }
+        } else {
+            ToolbarItem(placement: .leadingBar) { label }
+        }
+        #else
+        ToolbarItem(placement: .leadingBar) { label }
+        #endif
+    }
+}
+
+#if os(tvOS)
+struct TVSearchView: View {
+    @Environment(AppStore.self) private var store
+    @State private var text = ""
+    @State private var results: [Ticket] = []
+
+    var body: some View {
+        NavigationStack {
+            List(results) { ticket in
+                NavigationLink {
+                    TicketDetailView(ticket: ticket)
+                } label: {
+                    SearchResultRow(ticket: ticket)
+                }
+            }
+            .searchable(text: $text, prompt: "Search tickets, comments, @assignee…")
+            .task(id: text) {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                let found = await store.search(text)
+                if !Task.isCancelled { results = found }
+            }
+        }
+    }
+}
+#endif
+
+// MARK: - BoardScreen
+
+/// The board, with the open ticket beside it where there's room and in a sheet
+/// where there isn't.
+struct BoardScreen<Leading: View>: View {
+    @ViewBuilder let leading: Leading
+
+    @Environment(AppStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var selectedTicket: Ticket?
+
+    private var showsBeside: Bool {
+        #if os(tvOS)
+        false
+        #else
+        width == .regular
+        #endif
+    }
+
+    var body: some View {
+        SideBySide(showsSecondary: showsBeside && selectedTicket != nil) {
+            NavigationStack {
+                BoardView(selectedTicket: $selectedTicket)
+                    .toolbar {
+                        BoardPickerItem(isWide: width == .regular) { leading }
+                    }
+            }
+        } secondary: {
+            if let ticket = selectedTicket { detail(ticket) }
+        }
+        #if os(tvOS)
+        .fullScreenCover(item: $selectedTicket) { detail($0) }
+        #else
+        .sheet(item: Binding(
+            get: { showsBeside ? nil : selectedTicket },
+            set: { selectedTicket = $0 }
+        )) { detail($0) }
+        #endif
+        .onChange(of: store.selectedWorkspace?.id) { selectedTicket = nil }
+        #if DEBUG
+        // Launch hook: open a ticket without a tap (see `ScopeApp`).
+        .onChange(of: store.tickets) { old, new in
+            guard old.isEmpty, let id = ProcessInfo.processInfo.environment["UITEST_TICKET"] else { return }
+            selectedTicket = new.first { $0.id == id }
+        }
+        #endif
+    }
+
+    private func detail(_ ticket: Ticket) -> some View {
+        NavigationStack {
+            TicketDetailView(ticket: ticket) { selectedTicket = nil }
+        }
+        // A new ticket starts with its own unsaved edits, not the last one's.
+        .id(ticket.id)
     }
 }
 

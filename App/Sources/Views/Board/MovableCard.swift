@@ -22,8 +22,10 @@ struct MovableCard: View {
             CardView(ticket: ticket, onTap: onTap)
         } else {
             CardView(ticket: ticket, onTap: onTap)
-                .contentShape([.contextMenuPreview, .dragPreview], RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .liftShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                #if !os(tvOS)
                 .draggable(ticket.id)
+                #endif
                 .contextMenu {
                     Section("Move to") {
                         ForEach(destinations) { column in

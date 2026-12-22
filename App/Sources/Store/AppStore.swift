@@ -6,6 +6,10 @@ final class AppStore {
     @ObservationIgnored private let connectionStore: RemoteConnectionProfileStoring
     @ObservationIgnored private let cache: BoardCache
 
+    /// Told about the saved hub, or `nil` once it is forgotten, so the iPhone can
+    /// pass it to Apple Watch.
+    @ObservationIgnored var onSavedConnectionChange: ((SavedHubConnection?) -> Void)?
+
     var client: HubClient?
     var hubMeta: HubMeta?
     var workspaces: [Workspace] = []
@@ -79,6 +83,7 @@ final class AppStore {
     func restoreSavedConnection(session: URLSession? = nil, startNetworkMonitor: Bool = true) async {
         do {
             guard let saved = try connectionStore.load() else { return }
+            onSavedConnectionChange?(saved)
             await connect(
                 to: saved.baseURL,
                 token: saved.token,
@@ -140,11 +145,13 @@ final class AppStore {
 
         if remember, error == nil {
             do {
-                try connectionStore.save(SavedHubConnection(
+                let connection = SavedHubConnection(
                     baseURL: url,
                     token: cleanToken,
                     workspaceId: selectedWorkspace?.id
-                ))
+                )
+                try connectionStore.save(connection)
+                onSavedConnectionChange?(connection)
             } catch {
                 self.error = error.localizedDescription
             }
@@ -152,6 +159,7 @@ final class AppStore {
     }
 
     func disconnect(clearSavedConnection: Bool = true) {
+        if clearSavedConnection { onSavedConnectionChange?(nil) }
         client = nil
         hubMeta = nil
         hubAnswers = true

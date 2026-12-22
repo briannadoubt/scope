@@ -1,0 +1,176 @@
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+// The few places where SwiftUI differs between iPhone, iPad, Mac, Vision Pro,
+// Apple TV and Apple Watch. Views use these instead of checking the platform.
+
+extension Color {
+    /// The fill behind columns, graph nodes and code blocks.
+    static var panel: Color {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemBackground)
+        #elseif os(macOS)
+        Color(nsColor: .underPageBackgroundColor)
+        #else
+        Color.gray.opacity(0.18)
+        #endif
+    }
+
+    /// The fill of a card that sits on a panel.
+    static var card: Color {
+        #if os(iOS)
+        Color(uiColor: .systemBackground)
+        #elseif os(macOS)
+        Color(nsColor: .controlBackgroundColor)
+        #else
+        Color.gray.opacity(0.3)
+        #endif
+    }
+}
+
+extension ToolbarItemPlacement {
+    static var leadingBar: ToolbarItemPlacement {
+        #if os(macOS)
+        .navigation
+        #else
+        .topBarLeading
+        #endif
+    }
+
+    static var trailingBar: ToolbarItemPlacement {
+        #if os(macOS)
+        .primaryAction
+        #else
+        .topBarTrailing
+        #endif
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func inlineTitle() -> some View {
+        #if os(macOS) || os(tvOS)
+        self
+        #else
+        navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    /// Text that can be selected and copied, where the platform allows it.
+    @ViewBuilder
+    func selectableText() -> some View {
+        #if os(tvOS) || os(watchOS)
+        self
+        #else
+        textSelection(.enabled)
+        #endif
+    }
+
+    /// An address, code or key: nothing should be capitalized or corrected.
+    @ViewBuilder
+    func exactInput(_ kind: ExactInput = .text) -> some View {
+        #if os(macOS)
+        autocorrectionDisabled()
+        #elseif os(watchOS)
+        autocorrectionDisabled().textInputAutocapitalization(.never)
+        #else
+        autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .keyboardType(kind.keyboard)
+        #endif
+    }
+
+    /// Forms and sheets need a size of their own on the Mac.
+    @ViewBuilder
+    func sheetSize() -> some View {
+        #if os(macOS)
+        frame(minWidth: 480, idealWidth: 520, minHeight: 440, idealHeight: 560)
+        #else
+        self
+        #endif
+    }
+
+    /// The outline of a view while it is held or dragged.
+    @ViewBuilder
+    func liftShape(_ shape: some Shape) -> some View {
+        #if os(iOS) || os(visionOS)
+        contentShape([.contextMenuPreview, .dragPreview], shape)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func groupedForm() -> some View {
+        #if os(tvOS) || os(watchOS)
+        self
+        #else
+        formStyle(.grouped)
+        #endif
+    }
+}
+
+enum ExactInput {
+    case text, address, digits
+
+    #if canImport(UIKit) && !os(watchOS)
+    var keyboard: UIKeyboardType {
+        switch self {
+        case .text: .default
+        case .address: .URL
+        case .digits: .numberPad
+        }
+    }
+    #endif
+}
+
+/// A text box for several lines. Apple TV has no multi-line editor.
+struct LongTextField: View {
+    let prompt: LocalizedStringKey
+    @Binding var text: String
+
+    var body: some View {
+        #if os(tvOS) || os(watchOS)
+        TextField(prompt, text: $text, axis: .vertical)
+        #else
+        TextEditor(text: $text)
+            .frame(minHeight: 120)
+            .accessibilityLabel(prompt)
+        #endif
+    }
+}
+
+@MainActor
+enum Device {
+    static var name: String {
+        #if os(macOS)
+        Host.current().localizedName ?? "Mac"
+        #elseif os(watchOS)
+        "Apple Watch"
+        #else
+        UIDevice.current.name
+        #endif
+    }
+
+    /// Apple TV and Apple Watch have no clipboard.
+    static let canCopy: Bool = {
+        #if os(tvOS) || os(watchOS)
+        false
+        #else
+        true
+        #endif
+    }()
+
+    static func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #elseif !os(tvOS) && !os(watchOS)
+        UIPasteboard.general.string = text
+        #endif
+    }
+}

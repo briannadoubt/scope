@@ -3,12 +3,19 @@ import SwiftUI
 @main
 struct ScopeApp: App {
     @State private var store = AppStore()
+    #if os(iOS)
+    private let watch = WatchLink()
+    #endif
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
                 .task {
+                    #if os(iOS)
+                    watch.start()
+                    store.onSavedConnectionChange = { [watch] in watch.send($0) }
+                    #endif
                     if await applyUITestEnvironmentIfNeeded() == false {
                         await store.restoreSavedConnection()
                     }
