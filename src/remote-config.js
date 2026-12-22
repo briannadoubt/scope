@@ -97,6 +97,16 @@ export function readRemoteConfig(scopeDir) {
   }
 }
 
+/** The online board a folder uses, as { url, project }, or null for a local board. */
+export function onlineBoard(scopeDir) {
+  const config = readRemoteConfig(scopeDir);
+  if (config?.mode !== 'online') return null;
+  if (!config.url || !config.project) {
+    throw new Error(`${remoteConfigPath(scopeDir)} says the board is online but does not name it. Run \`scope connect --online\` again.`);
+  }
+  return { url: config.url, project: config.project };
+}
+
 /**
  * Write `.scope/remote.json` pretty-printed:
  *
@@ -105,17 +115,22 @@ export function readRemoteConfig(scopeDir) {
  *     "project": "tnt_…"
  *   }
  *
- * Persists ONLY `url` and `project` — anything else (especially anything
+ * With `"mode": "online"` the board itself lives on the hub, and commands in this
+ * folder act on it there (SCP-360). Without it, the board lives on this computer
+ * and the hub is only something to sync with.
+ *
+ * Persists ONLY `url`, `project` and `mode` — anything else (especially anything
  * credential-shaped) is dropped, because this file is committed and shared.
  *
  * @param {string} scopeDir
- * @param {{url?: string, project?: string}} cfg
- * @returns {{url?: string, project?: string}} what was written
+ * @param {{url?: string, project?: string, mode?: 'online'}} cfg
+ * @returns {{url?: string, project?: string, mode?: 'online'}} what was written
  */
-export function writeRemoteConfig(scopeDir, { url, project } = {}) {
+export function writeRemoteConfig(scopeDir, { url, project, mode } = {}) {
   const cfg = {};
   if (url) cfg.url = url;
   if (project) cfg.project = project;
+  if (mode === 'online') cfg.mode = mode;
   writeFileSync(remoteConfigPath(scopeDir), JSON.stringify(cfg, null, 2) + '\n');
   return cfg;
 }

@@ -124,3 +124,30 @@ export function writeReceipt(scopeDir, requestId, command, envelope) {
   renameSync(tmp, path);
   return receipt;
 }
+
+/**
+ * Look up an earlier use of a request id on this board. Returns the original
+ * envelope to replay, or null when the id is new. Throws when the id belongs to
+ * a different command, or when it was applied but its reply was never stored.
+ */
+export function findAppliedRequest(scopeDir, requestId, command) {
+  if (!scopeDir || !requestId) return null;
+  const reused = (originalCommand, verb) => {
+    throw new ScopeCliError(`request id ${requestId} was already ${verb} ${originalCommand}`, {
+      code: 'REQUEST_ID_REUSED',
+      details: { originalCommand, attemptedCommand: command },
+    });
+  };
+  const receipt = readReceipt(scopeDir, requestId);
+  if (receipt) {
+    if (receipt.command !== command) reused(receipt.command, 'used for');
+    return receipt.envelope;
+  }
+  const applied = readAllEvents(eventsDir(scopeDir)).filter((event) => event.requestId === requestId);
+  if (!applied.length) return null;
+  if (applied[0].requestCommand !== command) reused(applied[0].requestCommand, 'applied by');
+  throw new ScopeCliError('request was durably applied but its response receipt was interrupted', {
+    code: 'REQUEST_ALREADY_APPLIED',
+    details: { requestId, command, eventIds: applied.map((event) => event.id) },
+  });
+}

@@ -37,6 +37,7 @@ import {
   normalizeUserCode,
   pollDeviceGrant,
 } from './device-auth.js';
+import { listGrants, revokeGrant } from './oauth-store.js';
 import { upsertAccount, listMemberships } from './membership.js';
 import { createProjectBoard } from './tenant-board.js';
 import { githubConfigured, buildGithubAuthUrl, handleGithubCallback } from './github.js';
@@ -47,6 +48,7 @@ const SESSION_COOKIE = 'scope_session';
 const REFRESH_COOKIE = 'scope_refresh';
 const STATE_COOKIE = 'scope_oauth_state';
 const INVITE_COOKIE = 'scope_invite'; // carries an invite code across the OAuth round-trip (SCP-228)
+const RETURN_COOKIE = 'scope_return'; // the app approval page to come back to after sign-in (SCP-356)
 const DEVICE_COOKIE = 'scope_device'; // carries a CLI auth code across sign-in (SCP-270)
 
 /** A safe invite-code shape (base64url, what randomBytes(16).toString('base64url') emits). */
@@ -54,7 +56,9 @@ function safeInviteCode(v) {
   return typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : null;
 }
 
-function publicOrigin(req) {
+/** The hub's own address. SCOPE_PUBLIC_URL fixes it; otherwise it is the address the request used. */
+export function publicOrigin(req) {
+  if (process.env.SCOPE_PUBLIC_URL) return new URL(process.env.SCOPE_PUBLIC_URL).origin;
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
   return `${proto}://${req.headers.host}`;
 }
@@ -224,6 +228,17 @@ export function hostedAuthMiddleware({ pool }) {
       return res.status(401).json({ error: 'unauthorized' });
     }
   };
+}
+
+/** The account signed in to this browser, or null. */
+export function sessionAccount(req) {
+  try { return verifyAccessToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]).sub; } catch { return null; }
+}
+
+/** Send someone to sign in, then back to `path` on this hub. */
+export function redirectToLogin(res, path) {
+  appendCookie(res, cookie(RETURN_COOKIE, path, { maxAge: 600 }));
+  res.redirect('/auth/login');
 }
 
 /** True iff the request carries a valid (unexpired, signed) session cookie.
@@ -435,6 +450,13 @@ export function publicAuthRouter({ pool, appPath = '/app' }) {
         try { await acceptInvite(pool, invite, accountId); } catch { /* invalid/expired — ignore */ }
       }
 
+      const back = cookies[RETURN_COOKIE];
+      if (back) {
+        appendCookie(res, cookie(RETURN_COOKIE, '', { clear: true }));
+        // Only ever our own approval page, so this cannot redirect elsewhere.
+        if (back.startsWith('/oauth/authorize?')) return res.redirect(back);
+      }
+
       const device = normalizeUserCode(cookies[DEVICE_COOKIE]);
       if (device) {
         return res.redirect(`/auth/device?code=${encodeURIComponent(device)}`);
@@ -611,6 +633,18 @@ export function apiKeyRouter({ pool }) {
 
   r.get('/auth/keys', async (req, res) => {
     res.json(await listApiKeys(pool, req.principal.accountId));
+  });
+
+  // Apps this account approved (SCP-356).
+  r.get('/auth/connections', async (req, res) => {
+    try { res.json(await listGrants(pool, req.principal.accountId)); } catch (e) { serverError(res, e); }
+  });
+  r.delete('/auth/connections/:id', async (req, res) => {
+    try {
+      const ok = await revokeGrant(pool, req.params.id, { accountId: req.principal.accountId });
+      if (!ok) return res.status(404).json({ error: 'no such connection' });
+      res.json({ ok: true });
+    } catch (e) { serverError(res, e); }
   });
 
   r.delete('/auth/keys/:id', async (req, res) => {

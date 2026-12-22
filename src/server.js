@@ -376,6 +376,27 @@ export async function startServer({
     app.use(publicAuthRouter({ pool, appPath: '/app' }));
   }
   if (hostedAuth) {
+    const { makePgBus } = await import('./realtime/bus.js');
+    const { topicForTenant } = await import('./realtime/topics.js');
+    const pgBus = makePgBus({ pool });
+    hostedRuntime = { pgBus };
+    const announce = (tenantId, cursor) => {
+      pgBus.publish(topicForTenant(tenantId), { tenant: tenantId, cursor: cursor ?? null })
+        .catch(() => {}); // fan-out is best-effort; pull-refresh is the backstop
+    };
+    // App connections and the MCP endpoint (SCP-356). Before the credential gate,
+    // because they do their own sign-in and need to say how to get it.
+    const { oauthRouter } = await import('./auth_hosted/oauth.js');
+    const { hostedMcpRouter } = await import('./mcp/hosted.js');
+    app.use(oauthRouter({ pool }));
+    app.use(hostedMcpRouter({
+      pool,
+      version: PKG.version,
+      onSaved: (tenantId, cursor) => {
+        emitChange({ type: 'sync.applied', workspace: tenantId });
+        announce(tenantId, cursor);
+      },
+    }));
     // The credential gate: every request below needs a session JWT or API key.
     app.use(hostedAuthMiddleware({ pool }));
     // Authenticated API-key management (needs req.principal).
@@ -386,14 +407,10 @@ export async function startServer({
     //   client on THIS node hears about writes accepted by ANY node.
     // - rate limiter: per-principal/tenant token buckets on the whole API.
     // - connection tracker: per-tenant SSE ceiling.
-    const { makePgBus } = await import('./realtime/bus.js');
-    const { topicForTenant } = await import('./realtime/topics.js');
     const { checkEventQuota, recordEvents } = await import('./quota/quota.js');
     const { rateLimitMiddleware } = await import('./quota/ratelimit.js');
     const { createConnectionTracker } = await import('./quota/connections.js');
     const { getUsage } = await import('./quota/usage.js');
-    const pgBus = makePgBus({ pool });
-    hostedRuntime = { pgBus };
     const sseTracker = createConnectionTracker();
     // Presence registry (SCP-225): tenantId -> Map(accountId -> open-conn count).
     // In-process per node; fed by the /events SSE connect/close below.
@@ -407,10 +424,6 @@ export async function startServer({
       const n = (m.get(a) || 0) - 1;
       if (n > 0) m.set(a, n); else m.delete(a);
       if (m.size === 0) presence.delete(t);
-    };
-    const announce = (tenantId, cursor) => {
-      pgBus.publish(topicForTenant(tenantId), { tenant: tenantId, cursor: cursor ?? null })
-        .catch(() => {}); // fan-out is best-effort; pull-refresh is the backstop
     };
     app.use(rateLimitMiddleware({
       getPrincipal: (req) => req.principal?.accountId ?? null,

@@ -35,17 +35,19 @@ import {
   ReceiptReplay,
   ScopeCliError,
   errorEnvelope,
+  findAppliedRequest,
   normalizeError,
-  readReceipt,
   successEnvelope,
   workspaceRevision,
   writeReceipt,
 } from './protocol.js';
 import { buildCapabilities } from './capabilities.js';
+import { gitChangedFiles, gitExecutionContext } from './git-context.js';
 import { openWorkspaceDb } from './workspace-open.js';
 import { syncWithRemote } from './sync-client.js';
 import { startRemoteSync } from './remote-sync.js';
 import {
+  bindRegisteredAgent,
   bindSession,
   currentSessionId,
   endSessionLifecycle,
@@ -297,31 +299,6 @@ function actingModel(cmd) {
   return cmd.optsWithGlobals().model || process.env.SCOPE_MODEL || null;
 }
 
-function gitExecutionContext() {
-  const read = (...args) => {
-    const result = spawnSync('git', args, { cwd: process.cwd(), encoding: 'utf8' });
-    return result.status === 0 ? result.stdout.trim() || null : null;
-  };
-  return {
-    worktree: read('rev-parse', '--show-toplevel'),
-    branch: read('branch', '--show-current'),
-    baseSha: read('rev-parse', 'HEAD'),
-  };
-}
-
-function gitChangedFiles() {
-  const readZeroSeparated = (args) => {
-    const result = spawnSync('git', args, { cwd: process.cwd(), encoding: 'utf8' });
-    return result.status === 0
-      ? result.stdout.split('\0').map((item) => item.trim()).filter(Boolean)
-      : [];
-  };
-  return Array.from(new Set([
-    ...readZeroSeparated(['diff', '--name-only', '-z', 'HEAD']),
-    ...readZeroSeparated(['ls-files', '--others', '--exclude-standard', '-z']),
-  ])).sort();
-}
-
 function readBodyFromOpts({ description, descriptionFile, edit }) {
   if (descriptionFile) {
     try {
@@ -468,30 +445,8 @@ export function buildProgram() {
     const command = commandPath(actionCommand);
     if (global.requestId) {
       if (!global.json) throw new ScopeCliError('--request-id requires --json', { code: 'INVALID_ARGUMENT' });
-      const receipt = readReceipt(scopeDir, global.requestId);
-      if (receipt) {
-        if (receipt.command !== command) {
-          throw new ScopeCliError(`request id ${global.requestId} was already used for ${receipt.command}`, {
-            code: 'REQUEST_ID_REUSED',
-            details: { originalCommand: receipt.command, attemptedCommand: command },
-          });
-        }
-        throw new ReceiptReplay(receipt.envelope);
-      }
-      if (scopeDir) {
-        const applied = readAllEvents(eventsDir(scopeDir)).filter((event) => event.requestId === global.requestId);
-        if (applied.length) {
-          const originalCommand = applied[0].requestCommand;
-          if (originalCommand !== command) throw new ScopeCliError(
-            `request id ${global.requestId} was already applied by ${originalCommand}`,
-            { code: 'REQUEST_ID_REUSED', details: { originalCommand, attemptedCommand: command } }
-          );
-          throw new ScopeCliError('request was durably applied but its response receipt was interrupted', {
-            code: 'REQUEST_ALREADY_APPLIED',
-            details: { requestId: global.requestId, command, eventIds: applied.map((event) => event.id) },
-          });
-        }
-      }
+      const envelope = findAppliedRequest(scopeDir, global.requestId, command);
+      if (envelope) throw new ReceiptReplay(envelope);
     }
     if (global.ifRevision) {
       if (!scopeDir) throw new ScopeCliError('cannot check a revision without a workspace', {
@@ -510,6 +465,15 @@ export function buildProgram() {
       ifRevision: global.ifRevision ?? null,
     });
   });
+
+  /* ---------- mcp ---------- */
+  program
+    .command('mcp')
+    .description('Run the Scope MCP server over stdio. Agent plugins start this; it is not for direct use.')
+    .action(async () => {
+      const { runLocalMcp } = await import('./mcp/local.js');
+      await runLocalMcp({ version: PKG.version });
+    });
 
   /* ---------- init ---------- */
   program
@@ -1335,19 +1299,8 @@ export function buildProgram() {
         metadata: parseJsonValue(opts.metadata, {}, 'metadata'), status: opts.status, ttl: opts.ttl,
         actor: opts.by, model: actingModel(cmd),
       });
-      const provider = String(opts.provider || '').toLowerCase();
-      if (['openai', 'codex', 'anthropic', 'claude'].includes(provider)) {
-        const sessionId = currentSessionId(provider);
-        if (sessionId) {
-          result.sessionBridge = bindSession({
-            scopeDir,
-            agentId,
-            provider,
-            sessionId,
-            cwd: dirname(scopeDir),
-          });
-        }
-      }
+      const sessionBridge = bindRegisteredAgent({ scopeDir, agentId, provider: opts.provider });
+      if (sessionBridge) result.sessionBridge = sessionBridge;
       out(cmd, result, (value) => `${chalk.green('✓')} registered ${value.agentId} (${value.status})`);
     });
   agent.command('heartbeat <agentId>')

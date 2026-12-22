@@ -191,6 +191,14 @@ export function automaticAgentId(provider, random = randomBytes) {
   return `${normalizedProvider}:session:${random(12).toString('hex')}`;
 }
 
+/** Connect a newly registered agent to the model session that registered it, if there is one. */
+export function bindRegisteredAgent({ scopeDir, agentId, provider: rawProvider }) {
+  const provider = String(rawProvider || '').toLowerCase();
+  if (!['openai', 'codex', 'anthropic', 'claude'].includes(provider)) return null;
+  const sessionId = currentSessionId(provider);
+  return sessionId ? bindSession({ scopeDir, agentId, provider, sessionId, cwd: dirname(scopeDir) }) : null;
+}
+
 export function bindSession({
   scopeDir,
   agentId,

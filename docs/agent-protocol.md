@@ -85,6 +85,7 @@ This build writes event format 3, reads formats 1, 2, 3, and requires readers th
 
 ## Commands
 
+- `scope mcp [options]` — Run the Scope MCP server over stdio. Agent plugins start this; it is not for direct use.
 - `scope init [options]` — Create a .scope/ directory in the current folder.
 - `scope capabilities [options]` — Print the executable agent protocol, schemas, enums, and workspace-specific vocabulary.
 - `scope doctor [options]` — Audit the event log and rebuildable cache. With --repair, rebuild only the cache; source events are never deleted.
