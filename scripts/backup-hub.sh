@@ -22,10 +22,13 @@ trap 'rm -f "$PART"' EXIT
 if [[ -n "${HUB_DB_APP:-}" ]]; then
   DB="${HUB_DB_NAME:-scope_hub}"
   [[ "$DB" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "[backup] bad HUB_DB_NAME" >&2; exit 1; }
+  # Port 5432 always reaches the primary; a replica could be behind.
   # The password stays on the database machine. base64 keeps the SSH session
   # from altering the bytes; pipefail makes a failed dump fail the command.
-  REMOTE="set -o pipefail; PGPASSWORD=\$OPERATOR_PASSWORD pg_dump -h localhost -p 5433 -U postgres $FLAGS $DB | gzip -9 | base64"
-  flyctl ssh console -a "$HUB_DB_APP" -q --pty=false -C "bash -c '$REMOTE'" | tr -d '\r' | base64 -d > "$PART"
+  # flyctl prints notices to stdout, so keep only what is between the markers.
+  REMOTE="set -o pipefail; echo BEGIN-DUMP; PGPASSWORD=\$OPERATOR_PASSWORD pg_dump -h localhost -p 5432 -U postgres $FLAGS $DB | gzip -9 | base64 && echo && echo END-DUMP"
+  flyctl ssh console -a "$HUB_DB_APP" -q --pty=false -C "bash -c '$REMOTE'" \
+    | tr -d '\r' | sed -n '/^BEGIN-DUMP$/,/^END-DUMP$/p' | sed '/-DUMP$/d' | base64 -d > "$PART"
 elif [[ -n "$URL" ]]; then
   # shellcheck disable=SC2086
   pg_dump $FLAGS "$URL" | gzip -9 > "$PART"
