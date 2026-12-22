@@ -9,6 +9,7 @@ struct BoardView: View {
     @State private var eventStream: EventStream?
     @State private var showNewTicketSheet: Bool = false
     @State private var selectedTicket: Ticket? = nil
+    @State private var moveError: String?
 
     // MARK: Search
     @State private var searchText: String = ""
@@ -131,9 +132,11 @@ struct BoardView: View {
                     ColumnView(
                         column: column,
                         tickets: tickets(in: column.status),
-                        flow: store.boardColumns.map(\.status)
+                        columns: store.boardColumns
                     ) { ticket in
                         selectedTicket = ticket
+                    } onMove: { id, status in
+                        move(id, to: status)
                     }
                 }
             }
@@ -141,6 +144,21 @@ struct BoardView: View {
             .padding(.vertical, 12)
         }
         .scrollClipDisabled()
+        .alert("Couldn't Move the Ticket", isPresented: .init(
+            get: { moveError != nil },
+            set: { if !$0 { moveError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(moveError ?? "")
+        }
+    }
+
+    private func move(_ id: Ticket.ID, to status: TicketStatus) {
+        Task {
+            do { try await store.moveTicket(id, to: status) }
+            catch { moveError = error.localizedDescription }
+        }
     }
 
     // MARK: - Search
