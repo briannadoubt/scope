@@ -75,7 +75,7 @@ class KeystoreIdentityStore : IdentityStore {
     }
 }
 
-/** Trades a 6-digit code from `scope pair` for a certificate that signs this device in. */
+/** Trades a 6-digit code from “scope pair” for a certificate that signs this device in. */
 class Pairing(private val identities: IdentityStore) {
 
     @Serializable
@@ -118,7 +118,7 @@ class Pairing(private val identities: IdentityStore) {
     } catch (e: HubException.BadStatus) {
         throw HubException.Pairing(
             when (e.code) {
-                401 -> "That code is wrong or has expired. Run `scope pair` again for a new one."
+                401 -> "That code is wrong or has expired. Run “scope pair” again for a new one."
                 429 -> "Too many attempts. Wait a minute, then try again."
                 else -> e.message!!
             },

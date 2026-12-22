@@ -138,6 +138,17 @@ fun BoardColumns(store: AppStore, open: OpenTicket, modifier: Modifier = Modifie
     BoxWithConstraints(modifier.fillMaxSize().onGloballyPositioned { area = it.boundsInRoot() }) {
         // A phone shows the edge of the next column, so it is clear there is one.
         val width = min(300.dp, maxWidth - 48.dp)
+        val density = LocalDensity.current
+        // Opening a ticket beside the board takes some of its room. Keep the ticket's column in sight.
+        LaunchedEffect(open.id, constraints.maxWidth) {
+            val status = store.tickets.firstOrNull { it.id == open.id }?.status ?: return@LaunchedEffect
+            val index = store.columns.indexOfFirst { it.id == status }.takeIf { it >= 0 } ?: return@LaunchedEffect
+            with(density) {
+                val left = ((width + 12.dp) * index).roundToPx()
+                val right = left + (width + 32.dp).roundToPx() - constraints.maxWidth
+                if (scroll.value > left) scroll.animateScrollTo(left) else if (scroll.value < right) scroll.animateScrollTo(right)
+            }
+        }
         Row(
             Modifier.fillMaxHeight().horizontalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -289,7 +300,7 @@ private val CardShape = RoundedCornerShape(12.dp)
 private fun CardFace(ticket: Ticket, modifier: Modifier = Modifier, isOpen: Boolean = false, lifted: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier, CardShape, color = if (lifted) colors.surfaceContainerHighest else colors.surfaceContainerLowest,
+        modifier, CardShape, color = if (lifted) colors.surfaceContainerHighest else colors.surfaceBright,
         shadowElevation = if (lifted) 12.dp else 0.dp,
         border = androidx.compose.foundation.BorderStroke(if (isOpen) 2.dp else 1.dp, if (isOpen) colors.primary else colors.outlineVariant),
     ) {

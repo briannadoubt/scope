@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Android app** in `Android/`, matching the iOS app. Build it from source for now.
+
 ## 0.11.0
 
 ### Added

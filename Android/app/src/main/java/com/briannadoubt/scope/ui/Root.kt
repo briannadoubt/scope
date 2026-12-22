@@ -2,10 +2,14 @@
 
 package com.briannadoubt.scope.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,8 +42,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -58,6 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.briannadoubt.scope.net.Pairing
 import com.briannadoubt.scope.store.AppStore
 import com.briannadoubt.scope.store.KeyValues
@@ -97,12 +109,18 @@ private fun Tabs(store: AppStore, preferences: KeyValues) {
         }
         val insets = if (offline != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier
         Box(Modifier.weight(1f).then(insets)) {
+            // A phone on its side has little height to spare, so its tabs go beside the board.
+            val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+            val layoutType =
+                if (height < 480.dp) NavigationSuiteType.NavigationRail
+                else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo())
             NavigationSuiteScaffold(
+                layoutType = layoutType,
                 navigationSuiteItems = {
                     Tab.entries.forEach { item ->
                         item(
                             selected = tab == item, onClick = { tab = item },
-                            icon = { Icon(item.icon, null) }, label = { Text(item.label, maxLines = 1) },
+                            icon = { Icon(item.icon, null) }, label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                     }
                 },
@@ -132,6 +150,14 @@ private fun AppStore.offlineMessage(): String? {
 
 @Composable
 private fun OfflineBanner(message: String) {
+    // The banner is dark in both themes, so the clock above it has to be light.
+    val view = LocalView.current
+    val isDark = isSystemInDarkTheme()
+    DisposableEffect(isDark) {
+        val bars = view.context.findActivity()?.window?.let { WindowCompat.getInsetsController(it, view) }
+        bars?.isAppearanceLightStatusBars = false
+        onDispose { bars?.isAppearanceLightStatusBars = !isDark }
+    }
     Row(
         Modifier.fillMaxWidth().background(Color(0xFF9A4A00)).windowInsetsPadding(WindowInsets.statusBars)
             .padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -142,6 +168,8 @@ private fun OfflineBanner(message: String) {
         Text(message, color = Color.White, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+private tailrec fun Context.findActivity(): Activity? = this as? Activity ?: (this as? ContextWrapper)?.baseContext?.findActivity()
 
 /** Shows which board is open and where it is kept, and switches between boards. */
 @Composable

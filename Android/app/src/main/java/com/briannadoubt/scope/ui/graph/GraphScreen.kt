@@ -7,11 +7,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollable2DState
-import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.scrollable2D
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,7 +47,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -71,14 +76,18 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.briannadoubt.scope.model.RelationEdge
 import com.briannadoubt.scope.model.RelationType
@@ -99,6 +108,7 @@ import com.briannadoubt.scope.ui.ticket.rememberOpenTicket
 import com.briannadoubt.scope.ui.ticket.statusLabel
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -189,7 +199,7 @@ private fun Graph(store: AppStore, open: OpenTicket, preferences: KeyValues, mod
         val window = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val layout = remember(store.tickets, maxWidth, collapsed) { GraphLayout.build(store.tickets, maxWidth.value, collapsed) }
         val view = remember(density) { Viewport(density) }
-        remember(view, layout, window) { view.content = layout.size; view.window = window }
+        SideEffect { view.content = layout.size; view.window = window }
         val links = remember(relations, layout) { relations.filter { it.from in layout.positions && it.to in layout.positions } }
         val connected = remember(spotlight, links, layout) {
             spotlight?.let { id ->
@@ -206,16 +216,10 @@ private fun Graph(store: AppStore, open: OpenTicket, preferences: KeyValues, mod
         }
 
         val pan = rememberScrollable2DState { view.pan(it) }
-        var pinchCenter by remember { mutableStateOf(Offset.Zero) }
-        val pinch = rememberTransformableState { centroid, zoom, move, _ ->
-            pinchCenter = centroid
-            view.pan(move)
-            view.zoom(view.scale * zoom, centroid)
-        }
 
         Box(
             Modifier.fillMaxSize()
-                .transformable(pinch, canPan = { false })
+                .pinch(view)
                 .scrollable2D(pan)
                 .pointerInput(Unit) { detectTapGestures { spotlight = null } },
         ) {
@@ -267,6 +271,21 @@ private val GraphLayout.Node.bounds
         Size(GraphLayout.NODE_WIDTH, GraphLayout.NODE_HEIGHT),
     )
 
+/** Takes every touch with two or more fingers before the panning, or a ticket, can see it. */
+private fun Modifier.pinch(view: Viewport) = pointerInput(view) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed && it.previousPressed } >= 2) {
+                view.pan(event.calculatePan())
+                view.zoom(view.scale * event.calculateZoom(), event.calculateCentroid())
+                event.changes.forEach { it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
 private fun tint(id: String) = Color.hsv(GraphLayout.hue(id), 0.55f, 0.72f)
 
 @Composable
@@ -316,7 +335,12 @@ private fun DrawScope.drawLink(from: Offset, to: Offset, color: Color, arrow: Bo
     if (!arrow) return
     val exit = to - control
     val direction = exit / maxOf(hypot(exit.x, exit.y), 0.001f)
-    val tip = to - direction * (GraphLayout.NODE_HEIGHT / 2 + 4)
+    // Where the line meets the edge of the ticket, whichever side that is.
+    val inset = minOf(
+        GraphLayout.NODE_WIDTH / 2 / maxOf(abs(direction.x), 0.001f),
+        GraphLayout.NODE_HEIGHT / 2 / maxOf(abs(direction.y), 0.001f),
+    )
+    val tip = to - direction * (inset + 4)
     val angle = atan2(direction.y, direction.x)
     fun wing(turn: Float) = tip - Offset(cos(angle + turn), sin(angle + turn)) * 8f
     val spread = (PI / 7).toFloat()
@@ -354,8 +378,8 @@ private fun NodeCard(
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (node.childCount > 0) {
-                    Box(Modifier.size(24.dp).clickable(onClick = onToggle), Alignment.Center) {
+                if (node.childCount > 0) ExactTouchArea {
+                    Box(Modifier.size(32.dp, 26.dp).clickable(onClick = onToggle), Alignment.Center) {
                         Icon(
                             if (isCollapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore,
                             if (isCollapsed) "Show the tickets inside" else "Hide the tickets inside",
@@ -376,6 +400,18 @@ private fun NodeCard(
             Text(ticket.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/** Android widens small touch areas to 48 dp. Here that would cover the start of the ticket's title. */
+@Composable
+private fun ExactTouchArea(content: @Composable () -> Unit) {
+    val base = LocalViewConfiguration.current
+    val exact = remember(base) {
+        object : ViewConfiguration by base {
+            override val minimumTouchTargetSize = DpSize.Zero
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides exact, content = content)
 }
 
 @Composable

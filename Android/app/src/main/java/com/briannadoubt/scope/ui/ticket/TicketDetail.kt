@@ -2,6 +2,7 @@
 
 package com.briannadoubt.scope.ui.ticket
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,6 +28,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +119,7 @@ fun TicketDetail(store: AppStore, open: OpenTicket, ticket: Ticket, beside: Bool
         start = null
     }
 
+    BackHandler(editing != null && editing == start && !isWorking) { stopEditing() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -148,10 +151,13 @@ fun TicketDetail(store: AppStore, open: OpenTicket, ticket: Ticket, beside: Bool
             )
         },
     ) { padding ->
-        Page(Modifier.padding(padding)) {
-            problem?.let { ErrorNote(it) { problem = null } }
-            if (editing != null) EditForm(store, ticket, editing, !isWorking) { draft = it }
-            else TicketFacts(store, ticket) { isDeleting = true }
+        // Reading and editing scroll separately, so the form starts at its title.
+        key(editing != null) {
+            Page(Modifier.padding(padding)) {
+                problem?.let { ErrorNote(it) { problem = null } }
+                if (editing != null) EditForm(store, ticket, editing, !isWorking) { draft = it }
+                else TicketFacts(store, ticket) { isDeleting = true }
+            }
         }
     }
 

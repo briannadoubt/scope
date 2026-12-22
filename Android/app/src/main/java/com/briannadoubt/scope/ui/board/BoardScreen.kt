@@ -111,7 +111,7 @@ private fun Board(store: AppStore, open: OpenTicket) {
         when {
             !search.isNullOrBlank() -> SearchResults(store, search, open, modifier)
             board == null && error == null && store.workspaces.isEmpty() -> Loading(modifier)
-            board == null -> EmptyState(Icons.Outlined.Dashboard, "No board to show", error ?: "This hub has no boards yet. Run `scope init` in a project to make one.", modifier)
+            board == null -> EmptyState(Icons.Outlined.Dashboard, "No board to show", error ?: "This hub has no boards yet. Run “scope init” in a project to make one.", modifier)
             store.tickets.isNotEmpty() -> BoardColumns(store, open, modifier)
             // A saved copy with nothing in it is still an empty board.
             error != null && store.savedCopyDate == null -> CantOpen(store, error, modifier)

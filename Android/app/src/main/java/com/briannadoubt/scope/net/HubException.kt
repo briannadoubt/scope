@@ -31,7 +31,7 @@ sealed class HubException(message: String) : Exception(message) {
         fun errorText(body: String): String? = reply(body)?.error
 
         private fun describe(code: Int, body: String) = when (code) {
-            401 -> "Your sign-in is no longer valid. Disconnect in Settings, then connect again with a new API key."
+            401 -> "Your sign-in is no longer valid. Disconnect in Settings, then connect again with a new API key or pairing code."
             else -> reply(body)?.error ?: "The hub answered with an error (HTTP $code)."
         }
     }

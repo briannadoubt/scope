@@ -130,7 +130,7 @@ fun ConnectScreen(store: AppStore, pairing: Pairing) {
     }
 
     address?.let { RemoteDialog(store, it) { address = null } }
-    pairingHub?.let { hub -> PairDialog(store, pairing, hub) { pairingHub = null } }
+    pairingHub?.let { hub -> PairDialog(store, pairing, hub, problem) { pairingHub = null; problem = null } }
 }
 
 @Composable
@@ -220,13 +220,13 @@ private fun RemoteDialog(store: AppStore, start: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun PairDialog(store: AppStore, pairing: Pairing, hub: HubInfo, onClose: () -> Unit) {
+private fun PairDialog(store: AppStore, pairing: Pairing, hub: HubInfo, reason: String?, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     var code by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf(Pairing.cleanDeviceName(Build.MODEL)) }
     var isPairing by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf(reason) }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
     FormDialog("Pair with ${hub.name}", { if (!isPairing) onClose() }, action = {
@@ -252,7 +252,7 @@ private fun PairDialog(store: AppStore, pairing: Pairing, hub: HubInfo, onClose:
         ) { Text(if (isPairing) "Pairing…" else "Pair") }
     }) {
         problem?.let { ErrorNote(it) { problem = null } }
-        Text("Run `scope pair` on the computer with the hub to get a code.")
+        Text("Run “scope pair” on the computer with the hub to get a code.")
         OutlinedTextField(
             code, { typed -> code = typed.filter { it in '0'..'9' }.take(6) }, Modifier.fillMaxWidth().focusRequester(focus), !isPairing,
             label = { Text("6-digit code") }, singleLine = true,

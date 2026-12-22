@@ -70,8 +70,8 @@ fun rememberOpenTicket(store: AppStore): OpenTicket =
 fun TicketPanes(store: AppStore, open: OpenTicket, main: @Composable () -> Unit) {
     val id = open.id
     val full = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(currentWindowAdaptiveInfo())
-    // Tickets go beside the board, never under it.
-    val directive = full.copy(maxVerticalPartitions = 1)
+    // Tickets go beside the board, never under it. The board alone may cross a hinge.
+    val directive = full.copy(maxVerticalPartitions = 1, excludedBounds = if (id == null) emptyList() else full.excludedBounds)
     val beside = directive.maxHorizontalPartitions > 1
     val shown = PaneAdaptedValue.Expanded
     val hidden = PaneAdaptedValue.Hidden
