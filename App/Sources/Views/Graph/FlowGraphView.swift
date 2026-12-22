@@ -63,6 +63,7 @@ struct FlowGraphView: View {
             NavigationStack {
                 TicketDetailView(ticket: ticket)
             }
+            .sheetSize()
         }
         .task(id: workspace?.id) {
             guard workspace != nil else { return }
@@ -164,12 +165,15 @@ struct FlowGraphView: View {
             .padding(.trailing, 48)
             .padding(.bottom, 48)
         }
+        #if !os(tvOS)
         .gesture(magnifyGesture)
+        #endif
         // Single floating controls overlay (zoom + legend), pinned to the
         // ScrollView's frame so it never scrolls with the diagram.
         .overlay(alignment: .bottomTrailing) { controlsOverlay }
     }
 
+    #if !os(tvOS)
     private var magnifyGesture: some Gesture {
         MagnifyGesture()
             .updating($pinch) { value, state, _ in state = value.magnification }
@@ -177,6 +181,7 @@ struct FlowGraphView: View {
                 scale = min(max(scale * value.magnification, Self.minScale), Self.maxScale)
             }
     }
+    #endif
 
     // MARK: Controls overlay (zoom + legend)
 
@@ -447,7 +452,7 @@ private struct FlowGraphNodeView: View {
                 alignment: .topLeading
             )
             .background(
-                Color(uiColor: .secondarySystemBackground),
+                Color.panel,
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
             .overlay(

@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// Empty-state shown on the board when the active workspace has no tickets.
 ///
@@ -42,21 +41,25 @@ struct BoardEmptyStateView: View {
             }
 
             VStack(spacing: 10) {
-                Button {
-                    copyAgentPrompt()
-                } label: {
-                    Label(
-                        didCopyPrompt ? "Prompt copied" : "Plan with your agent",
-                        systemImage: didCopyPrompt ? "checkmark" : "sparkles"
-                    )
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                if Device.canCopy {
+                    Button {
+                        copyAgentPrompt()
+                    } label: {
+                        Label(
+                            didCopyPrompt ? "Prompt copied" : "Plan with your agent",
+                            systemImage: didCopyPrompt ? "checkmark" : "sparkles"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .animation(.easeInOut(duration: 0.18), value: didCopyPrompt)
+                    #if os(iOS)
+                    .sensoryFeedback(.success, trigger: didCopyPrompt) { _, new in new }
+                    #endif
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .animation(.easeInOut(duration: 0.18), value: didCopyPrompt)
-                .sensoryFeedback(.success, trigger: didCopyPrompt) { _, new in new }
 
                 Button {
                     onAddManually()
@@ -101,7 +104,7 @@ struct BoardEmptyStateView: View {
     // MARK: - Actions
 
     private func copyAgentPrompt() {
-        UIPasteboard.general.string = starterPrompt
+        Device.copy(starterPrompt)
         didCopyPrompt = true
         Task {
             try? await Task.sleep(for: .seconds(2))

@@ -24,7 +24,6 @@ struct ConnectionView: View {
         NavigationStack {
             content
                 .navigationTitle("Find Hub")
-                .navigationBarTitleDisplayMode(.large)
                 .toolbar { toolbarContent }
                 .alert("Connection Error", isPresented: .constant(connectError != nil), actions: {
                     Button("OK") { connectError = nil }
@@ -37,10 +36,12 @@ struct ConnectionView: View {
                     ManualEntrySheet { url, token in
                         await connect(to: url, token: token, remember: true)
                     }
+                    .sheetSize()
                 }
                 .sheet(item: $pendingHub) { hub in
                     PairingView(hub: hub)
                         .environment(store)
+                        .sheetSize()
                 }
         }
         .onAppear { discovery.startScanning() }
@@ -119,13 +120,15 @@ struct ConnectionView: View {
                 }
             }
         }
+        #if os(iOS) || os(visionOS)
         .listStyle(.insetGrouped)
+        #endif
         .animation(.default, value: discovery.discovered)
     }
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .navigationBarTrailing) {
+        ToolbarItem(placement: .trailingBar) {
             Button {
                 showManualEntry = true
             } label: {
@@ -204,9 +207,7 @@ private struct ManualEntrySheet: View {
             Form {
                 Section {
                     TextField("https://scope-hub.fly.dev", text: $addressText)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .exactInput(.address)
                         .submitLabel(.next)
                 } header: {
                     Text("Remote URL")
@@ -220,8 +221,7 @@ private struct ManualEntrySheet: View {
 
                 Section {
                     SecureField("sk_…", text: $tokenText)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .exactInput()
                 } header: {
                     Text("API Key")
                 } footer: {
@@ -246,8 +246,9 @@ private struct ManualEntrySheet: View {
                     )
                 }
             }
+            .groupedForm()
             .navigationTitle("Remote")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

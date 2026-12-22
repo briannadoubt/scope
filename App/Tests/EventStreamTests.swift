@@ -283,6 +283,30 @@ final class OnlineBoardTests: XCTestCase {
         XCTAssertTrue(after.tickets.isEmpty, "disconnecting removes saved boards")
     }
 
+    func testMarkdownKeepsItsBlocksApart() throws {
+        let source = try AttributedString(
+            markdown: "## Goal\n\nShow **every** plant.\n\n- One\n- Two\n\n1. First\n\n```\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| c | d |",
+            options: .init(interpretedSyntax: .full)
+        )
+        let blocks = MarkdownBlock.blocks(in: source)
+        XCTAssertEqual(blocks.map(\.kind), [
+            .heading(2), .paragraph, .item(marker: "•", depth: 1), .item(marker: "•", depth: 1),
+            .item(marker: "1.", depth: 1), .code, .paragraph, .paragraph,
+        ])
+        XCTAssertEqual(blocks.map { String($0.text.characters) }, [
+            "Goal", "Show every plant.", "One", "Two", "First", "let a = 1\n", "A   B", "c   d",
+        ])
+    }
+
+    func testWatchGetsOnlyHubsWithAKey() throws {
+        let url = try XCTUnwrap(URL(string: "https://hub.example.com"))
+        let hub = SavedHubConnection(baseURL: url, token: "test-key", workspaceId: "t1")
+        XCTAssertEqual(WatchLink.connection(from: WatchLink.message(for: hub)), hub)
+        XCTAssertNil(WatchLink.connection(from: WatchLink.message(for: nil)))
+        let paired = SavedHubConnection(baseURL: url, token: nil, workspaceId: nil)
+        XCTAssertNil(WatchLink.connection(from: WatchLink.message(for: paired)))
+    }
+
     @MainActor
     func testMovingACardChangesItsStatusOnce() async throws {
         let store = await open()

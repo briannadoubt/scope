@@ -36,26 +36,21 @@ struct RootView: View {
 
 private struct MainTabView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         TabView {
             Tab("Board", systemImage: "square.3.layers.3d") {
-                NavigationStack {
-                    BoardView()
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                workspaceMenu
-                            }
-                        }
-                }
+                BoardScreen { workspaceMenu }
             }
+            #if os(tvOS)
+            Tab("Search", systemImage: "magnifyingglass") { TVSearchView() }
+            #endif
             Tab("Graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 NavigationStack {
                     FlowGraphView()
                         .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                workspaceMenu
-                            }
+                            BoardPickerItem(isWide: width == .regular) { workspaceMenu }
                         }
                 }
             }
@@ -86,11 +81,22 @@ private struct MainTabView: View {
                         .padding(.vertical, 2)
                         .background(.quaternary, in: Capsule())
                 }
-                Text(store.selectedWorkspace?.displayName ?? "Workspace")
+                if !hasRoomOnlyForKey {
+                    Text(store.selectedWorkspace?.displayName ?? "Workspace")
+                }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
             }
         }
+        .accessibilityLabel("Board: \(store.selectedWorkspace?.displayName ?? "none")")
+    }
+
+    private var hasRoomOnlyForKey: Bool {
+        #if os(iOS)
+        width == .regular && store.selectedWorkspace?.key?.isEmpty == false
+        #else
+        false
+        #endif
     }
 
     @ViewBuilder

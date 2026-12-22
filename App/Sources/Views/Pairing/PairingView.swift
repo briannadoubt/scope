@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - PairingView
 
@@ -12,7 +11,7 @@ struct PairingView: View {
 
     @State private var manager: PairingManager
     @State private var code: String = ""
-    @State private var deviceName: String = UIDevice.current.name
+    @State private var deviceName: String = Device.name
 
     // MARK: - Init
 
@@ -35,7 +34,7 @@ struct PairingView: View {
                     }
                 }
                 .navigationTitle("Pair with \(hub.name)")
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel") { dismiss() }
@@ -67,7 +66,7 @@ struct PairingView: View {
     private var codeSection: some View {
         Section {
             TextField("6-digit code", text: $code)
-                .keyboardType(.numberPad)
+                .exactInput(.digits)
                 .font(.system(.body, design: .monospaced))
                 .onChange(of: code) { _, newValue in
                     // Clamp to 6 digits.

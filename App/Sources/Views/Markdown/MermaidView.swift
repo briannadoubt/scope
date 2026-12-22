@@ -1,9 +1,11 @@
 import SwiftUI
+#if canImport(WebKit)
 import WebKit
+#endif
 
 /// Renders a single Mermaid diagram inside a `WKWebView`, with the same
 /// pinned `mermaid@11` build the web UI uses (jsdelivr CDN, strict security,
-/// dark theme).
+/// light or dark to match the device).
 ///
 /// The view auto-sizes vertically to its rendered content: a small JS shim
 /// inside the page measures the SVG's bounding box after `mermaid.render`
@@ -21,6 +23,7 @@ struct MermaidView: View {
     @State private var didFail: Bool = false
 
     var body: some View {
+        #if canImport(WebKit)
         if didFail {
             FallbackCodeBlock(source: source, note: "mermaid (offline — showing source)")
         } else {
@@ -30,16 +33,27 @@ struct MermaidView: View {
                 onFail:   { didFail = true }
             )
             .frame(height: measuredHeight)
-            .background(Color(uiColor: .secondarySystemBackground),
+            .background(Color.panel,
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .accessibilityLabel("Mermaid diagram")
         }
+        #else
+        // Apple TV and Apple Watch have no web view to draw the diagram in.
+        FallbackCodeBlock(source: source, note: "mermaid").remoteReadable()
+        #endif
     }
 }
 
-// MARK: - UIViewRepresentable bridge
+// MARK: - Web view
 
-private struct MermaidWebView: UIViewRepresentable {
+#if canImport(WebKit)
+#if os(macOS)
+private typealias PlatformViewRepresentable = NSViewRepresentable
+#else
+private typealias PlatformViewRepresentable = UIViewRepresentable
+#endif
+
+private struct MermaidWebView: PlatformViewRepresentable {
     let source: String
     let onHeight: (CGFloat) -> Void
     let onFail: () -> Void
@@ -48,7 +62,17 @@ private struct MermaidWebView: UIViewRepresentable {
         Coordinator(onHeight: onHeight, onFail: onFail)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    #if os(macOS)
+    func makeNSView(context: Context) -> WKWebView { makeWebView(context) }
+    func updateNSView(_ web: WKWebView, context: Context) { load(web, context.coordinator) }
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) { stopListening(web) }
+    #else
+    func makeUIView(context: Context) -> WKWebView { makeWebView(context) }
+    func updateUIView(_ web: WKWebView, context: Context) { load(web, context.coordinator) }
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) { stopListening(web) }
+    #endif
+
+    private func makeWebView(_ context: Context) -> WKWebView {
         let userContent = WKUserContentController()
         // Two message channels: one carries the rendered SVG's height
         // (success path), the other tells us mermaid couldn't load (failure
@@ -61,26 +85,44 @@ private struct MermaidWebView: UIViewRepresentable {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let web = WKWebView(frame: .zero, configuration: cfg)
+        #if os(macOS)
+        web.underPageBackgroundColor = .clear
+        #else
         web.scrollView.isScrollEnabled = false
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         web.scrollView.bounces = false
-        // Defer initial render to updateUIView so we can rebuild the HTML
+        #endif
+        // The first render happens in load(_:) so we can rebuild the HTML
         // whenever `source` changes (e.g. user edits the description).
         return web
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) {
+    /// Loads the page once per source. SwiftUI also updates the view when its
+    /// size or surroundings change, and a reload then would cut off a page
+    /// that is still loading, which reports that as a failure.
+    private func load(_ web: WKWebView, _ coordinator: Coordinator) {
+        guard coordinator.loadedSource != source else { return }
+        coordinator.loadedSource = source
         web.loadHTMLString(html(for: source), baseURL: URL(string: "https://localhost/"))
     }
 
-    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+    private static func stopListening(_ web: WKWebView) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "height")
         web.configuration.userContentController.removeScriptMessageHandler(forName: "fail")
     }
 
     // MARK: HTML template
+
+    /// A Mac web view can't be made see-through, so its page is filled in.
+    private static let pageBackground: String = {
+        #if os(macOS)
+        "light-dark(#f2f2f2, #282828)"
+        #else
+        "transparent"
+        #endif
+    }()
 
     private func html(for src: String) -> String {
         // JSON-encode the diagram source to dodge quoting/newline pitfalls —
@@ -97,8 +139,9 @@ private struct MermaidWebView: UIViewRepresentable {
         <html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <style>
-          html, body { margin: 0; padding: 0; background: transparent; }
-          body { font-family: -apple-system, system-ui, sans-serif; color: #eee; }
+          :root { color-scheme: light dark; }
+          html, body { margin: 0; padding: 0; background: \(Self.pageBackground); }
+          body { font-family: -apple-system, system-ui, sans-serif; }
           #d { padding: 8px; }
           #d svg { max-width: 100%; height: auto; display: block; }
           #fallback { padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -118,7 +161,7 @@ private struct MermaidWebView: UIViewRepresentable {
             try {
               const mod = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
               const mermaid = mod.default;
-              mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' });
+              mermaid.initialize({ startOnLoad: false, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default', securityLevel: 'strict' });
               const { svg } = await mermaid.render('mmd', src);
               document.getElementById('d').innerHTML = svg;
               // SVG layout is sync once injected, but give Safari a tick.
@@ -140,6 +183,7 @@ private struct MermaidWebView: UIViewRepresentable {
     // MARK: Coordinator
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
+        var loadedSource: String?
         let onHeight: (CGFloat) -> Void
         let onFail: () -> Void
 
@@ -165,6 +209,8 @@ private struct MermaidWebView: UIViewRepresentable {
     }
 }
 
+#endif
+
 // MARK: - Fallback code block (used when mermaid can't render)
 
 struct FallbackCodeBlock: View {
@@ -183,9 +229,9 @@ struct FallbackCodeBlock: View {
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(Color(uiColor: .secondarySystemBackground),
+                .background(Color.panel,
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .textSelection(.enabled)
+                .selectableText()
         }
     }
 }

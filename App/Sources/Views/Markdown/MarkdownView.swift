@@ -43,14 +43,107 @@ struct MarkdownView: View {
                 failurePolicy: .returnPartiallyParsedIfPossible
             )
         ) {
-            Text(attributed)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            ForEach(MarkdownBlock.blocks(in: attributed)) { MarkdownBlockView(block: $0).remoteReadable() }
         } else {
             Text(md)
-                .textSelection(.enabled)
+                .selectableText()
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+// MARK: - Blocks
+
+/// One heading, paragraph, list item or code block. `Text` ignores block
+/// structure, so each block is drawn as its own view.
+struct MarkdownBlock: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case paragraph, heading(Int), code, quote, rule
+        case item(marker: String, depth: Int)
+    }
+
+    let id: Int
+    let kind: Kind
+    var text: AttributedString
+
+    static func blocks(in source: AttributedString) -> [MarkdownBlock] {
+        var blocks: [MarkdownBlock] = []
+        var lastBlock: Int?
+        var lastItem: Int?
+        for run in source.runs {
+            let parts = run.presentationIntent?.components ?? []
+            let piece = AttributedString(source[run.range])
+            // Table cells in one row stay on one line.
+            let row = parts.first { if case .tableRow = $0.kind { true } else if case .tableHeaderRow = $0.kind { true } else { false } }
+            let block = row?.identity ?? parts.first?.identity
+            if let block, block == lastBlock {
+                let isNewCell = row != nil && !blocks[blocks.count - 1].text.characters.isEmpty
+                blocks[blocks.count - 1].text += isNewCell ? AttributedString("   ") + piece : piece
+                continue
+            }
+            lastBlock = block
+            var kind = Kind.paragraph
+            var item: (id: Int, number: Int)?
+            var depth = 0
+            var isOrdered: Bool?
+            for part in parts {
+                switch part.kind {
+                case .header(let level): kind = .heading(level)
+                case .codeBlock: kind = .code
+                case .thematicBreak: kind = .rule
+                case .blockQuote: if kind == .paragraph { kind = .quote }
+                case .listItem(let number): if item == nil { item = (part.identity, number) }
+                case .orderedList: depth += 1; isOrdered = isOrdered ?? true
+                case .unorderedList: depth += 1; isOrdered = isOrdered ?? false
+                default: break
+                }
+            }
+            if let item, kind == .paragraph {
+                // A second paragraph in the same item gets no second bullet.
+                let marker = item.id == lastItem ? "" : isOrdered == true ? "\(item.number)." : "•"
+                kind = .item(marker: marker, depth: depth)
+            }
+            lastItem = item?.id
+            blocks.append(MarkdownBlock(id: blocks.count, kind: kind, text: piece))
+        }
+        return blocks
+    }
+}
+
+private struct MarkdownBlockView: View {
+    let block: MarkdownBlock
+
+    var body: some View {
+        switch block.kind {
+        case .paragraph:
+            text
+        case .heading(let level):
+            text
+                .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
+                .accessibilityAddTraits(.isHeader)
+        case .code:
+            FallbackCodeBlock(source: String(block.text.characters).trimmingCharacters(in: .newlines), note: nil)
+        case .quote:
+            text
+                .foregroundStyle(.secondary)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(.tertiary).frame(width: 3) }
+        case .rule:
+            Divider()
+        case .item(let marker, let depth):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(marker).frame(minWidth: 14, alignment: .trailing)
+                text
+            }
+            .padding(.leading, CGFloat(depth - 1) * 16)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var text: some View {
+        Text(block.text)
+            .selectableText()
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

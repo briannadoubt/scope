@@ -102,12 +102,12 @@ struct NewTicketView: View {
 
                 // ── Description ───────────────────────────────────────
                 Section("Description") {
-                    TextEditor(text: $description)
-                        .frame(minHeight: 100)
+                    LongTextField(prompt: "Description", text: $description)
                 }
             }
+            .groupedForm()
             .navigationTitle("New Ticket")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { toolbarContent }
             .disabled(isSaving)
             .overlay {
