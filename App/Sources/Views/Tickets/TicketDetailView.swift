@@ -11,6 +11,7 @@ struct TicketDetailView: View {
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.inspectorHasOwnHeader) private var hasOwnHeader
 
     // MARK: Input
 
@@ -25,8 +26,11 @@ struct TicketDetailView: View {
     /// Beside the board, where closing hides the panel.
     private let isInspector: Bool
 
-    init(ticket: Ticket, isInspector: Bool = false, onClose: (() -> Void)? = nil) {
+    init(
+        ticket: Ticket, edits: TicketEdits? = nil, isInspector: Bool = false, onClose: (() -> Void)? = nil
+    ) {
         original = ticket
+        givenEdits = edits
         self.isInspector = isInspector
         self.onClose = onClose
     }
@@ -40,18 +44,12 @@ struct TicketDetailView: View {
 
     // MARK: Edit-mode state
 
-    @State private var isEditing: Bool = false
-    @State private var draftTitle: String = ""
-    @State private var draftType: TicketType = .story
-    @State private var draftStatus: TicketStatus = .backlog
-    @State private var draftPriority: TicketPriority = .medium
-    @State private var draftDescription: String = ""
-    @State private var draftAssignee: String = ""
+    /// The unsaved edits. The board passes them in, so they outlive this view
+    /// when it moves between the panel and the sheet.
+    private var edits: TicketEdits { givenEdits ?? ownEdits }
+    private let givenEdits: TicketEdits?
+    @State private var ownEdits = TicketEdits()
 
-    // MARK: Async state
-
-    @State private var isSaving: Bool = false
-    @State private var saveError: String?
     @State private var showDeleteConfirm: Bool = false
 
     // MARK: Formatters
@@ -68,8 +66,15 @@ struct TicketDetailView: View {
     var body: some View {
         ZStack {
             content
-                .navigationTitle(isEditing ? "Edit Ticket" : ticket.title)
-                .inlineTitle()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if hasOwnHeader {
+                        InspectorHeader(title: title) { leadingButton } trailing: { trailingButton }
+                    }
+                }
+                .background {
+                    // Even an empty title here would replace the board's.
+                    if !hasOwnHeader { Color.clear.navigationTitle(title).inlineTitle() }
+                }
                 .toolbar { toolbarContent }
                 .confirmationDialog(
                     "Delete Ticket",
@@ -82,19 +87,22 @@ struct TicketDetailView: View {
                     Text("This action cannot be undone.")
                 }
 
-            if isSaving {
+            if edits.isSaving {
                 savingOverlay
             }
         }
     }
 
+    private var title: String { edits.isEditing ? "Edit Ticket" : ticket.title }
+
     // MARK: Main content
 
     @ViewBuilder
     private var content: some View {
+        @Bindable var edits = edits
         Form {
             // ── Error banner ──────────────────────────────────────────
-            if let error = saveError {
+            if let error = edits.saveError {
                 Section {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -104,7 +112,7 @@ struct TicketDetailView: View {
                             .foregroundStyle(.primary)
                         Spacer()
                         Button {
-                            saveError = nil
+                            edits.saveError = nil
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
@@ -117,8 +125,8 @@ struct TicketDetailView: View {
 
             // ── Title ─────────────────────────────────────────────────
             Section("Title") {
-                if isEditing {
-                    TextField("Ticket title", text: $draftTitle)
+                if edits.isEditing {
+                    TextField("Ticket title", text: $edits.draftTitle)
                 } else {
                     Text(ticket.title).remoteReadable()
                 }
@@ -126,22 +134,22 @@ struct TicketDetailView: View {
 
             // ── Metadata ──────────────────────────────────────────────
             Section("Details") {
-                if isEditing {
-                    Picker("Type", selection: $draftType) {
+                if edits.isEditing {
+                    Picker("Type", selection: $edits.draftType) {
                         ForEach(TicketType.allCases) { type in
                             Text(type.rawValue.capitalized).tag(type)
                         }
                     }
                     .pickerStyle(.menu)
 
-                    Picker("Status", selection: $draftStatus) {
+                    Picker("Status", selection: $edits.draftStatus) {
                         ForEach(store.boardColumns) { column in
                             Text(column.label).tag(column.status)
                         }
                     }
                     .pickerStyle(.menu)
 
-                    Picker("Priority", selection: $draftPriority) {
+                    Picker("Priority", selection: $edits.draftPriority) {
                         ForEach(TicketPriority.allCases) { priority in
                             Text(priority.rawValue.capitalized).tag(priority)
                         }
@@ -156,8 +164,8 @@ struct TicketDetailView: View {
 
             // ── Assignee ──────────────────────────────────────────────
             Section("Assignee") {
-                if isEditing {
-                    TextField("Username or email", text: $draftAssignee)
+                if edits.isEditing {
+                    TextField("Username or email", text: $edits.draftAssignee)
                         .exactInput()
                 } else if let assignee = ticket.assignee, !assignee.isEmpty {
                     Text(assignee).remoteReadable()
@@ -170,8 +178,8 @@ struct TicketDetailView: View {
 
             // ── Description ───────────────────────────────────────────
             Section("Description") {
-                if isEditing {
-                    LongTextField(prompt: "Description", text: $draftDescription)
+                if edits.isEditing {
+                    LongTextField(prompt: "Description", text: $edits.draftDescription)
                 } else if let desc = ticket.description, !desc.isEmpty {
                     // Markdown prose + inline Mermaid blocks (matches the
                     // web UI's renderer — see MarkdownView for the splitter
@@ -222,41 +230,54 @@ struct TicketDetailView: View {
                 } label: {
                     Label("Delete Ticket", systemImage: "trash")
                 }
-                .disabled(isSaving || !store.canEdit)
+                .disabled(edits.isSaving || !store.canEdit)
             }
         }
         .groupedForm()
-        .disabled(isSaving)
+        .disabled(edits.isSaving)
     }
 
     // MARK: Toolbar
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if isEditing {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { saveEdits() }
-                    .disabled(draftTitle.trimmingCharacters(in: .whitespaces).isEmpty || isSaving)
-                    .bold()
+        if !hasOwnHeader {
+            #if os(tvOS)
+            // The remote's Back button closes the ticket.
+            if edits.isEditing {
+                ToolbarItem(placement: .cancellationAction) { leadingButton }
             }
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { cancelEdits() }
-                    .disabled(isSaving)
-            }
-        } else {
-            #if !os(tvOS) // The remote's Back button closes the ticket.
-            ToolbarItem(placement: .cancellationAction) {
-                Button(
-                    isInspector ? "Hide Inspector" : "Close",
-                    systemImage: isInspector ? "sidebar.trailing" : "xmark",
-                    action: close
-                )
-            }
+            #else
+            ToolbarItem(placement: .cancellationAction) { leadingButton }
             #endif
-            ToolbarItem(placement: .trailingBar) {
-                Button("Edit") { beginEditing() }
-                    .disabled(!store.canEdit)
-            }
+            ToolbarItem(placement: edits.isEditing ? .confirmationAction : .trailingBar) { trailingButton }
+        }
+    }
+
+    @ViewBuilder
+    private var leadingButton: some View {
+        if edits.isEditing {
+            Button("Cancel") { cancelEdits() }
+                .disabled(edits.isSaving)
+        } else {
+            Button(
+                isInspector ? "Hide Inspector" : "Close",
+                systemImage: isInspector ? "sidebar.trailing" : "xmark",
+                action: close
+            )
+            .labelStyle(.iconOnly)
+        }
+    }
+
+    @ViewBuilder
+    private var trailingButton: some View {
+        if edits.isEditing {
+            Button("Save") { saveEdits() }
+                .disabled(edits.draftTitle.trimmingCharacters(in: .whitespaces).isEmpty || edits.isSaving)
+                .bold()
+        } else {
+            Button("Edit") { beginEditing() }
+                .disabled(!store.canEdit)
         }
     }
 
@@ -297,60 +318,76 @@ struct TicketDetailView: View {
     // MARK: Actions
 
     private func beginEditing() {
-        draftTitle       = ticket.title
-        draftType        = ticket.type
-        draftStatus      = ticket.status
-        draftPriority    = ticket.priority
-        draftDescription = ticket.description ?? ""
-        draftAssignee    = ticket.assignee ?? ""
-        saveError        = nil
-        isEditing        = true
+        edits.draftTitle       = ticket.title
+        edits.draftType        = ticket.type
+        edits.draftStatus      = ticket.status
+        edits.draftPriority    = ticket.priority
+        edits.draftDescription = ticket.description ?? ""
+        edits.draftAssignee    = ticket.assignee ?? ""
+        edits.saveError        = nil
+        edits.isEditing        = true
     }
 
     private func cancelEdits() {
-        isEditing = false
-        saveError = nil
+        edits.isEditing = false
+        edits.saveError = nil
     }
 
     private func saveEdits() {
-        let trimmedTitle = draftTitle.trimmingCharacters(in: .whitespaces)
+        let trimmedTitle = edits.draftTitle.trimmingCharacters(in: .whitespaces)
         guard !trimmedTitle.isEmpty else { return }
 
         let update = TicketUpdate(
             title:       trimmedTitle,
-            status:      draftStatus,
-            priority:    draftPriority,
-            description: draftDescription == (ticket.description ?? "") ? nil : draftDescription,
-            assignee:    draftAssignee == (ticket.assignee ?? "") ? nil : draftAssignee
+            status:      edits.draftStatus,
+            priority:    edits.draftPriority,
+            description: edits.draftDescription == (ticket.description ?? "") ? nil : edits.draftDescription,
+            assignee:    edits.draftAssignee == (ticket.assignee ?? "") ? nil : edits.draftAssignee
         )
 
-        isSaving  = true
-        saveError = nil
+        edits.isSaving  = true
+        edits.saveError = nil
 
-        Task {
-            defer { isSaving = false }
+        Task { [edits] in
+            defer { edits.isSaving = false }
             do {
                 try await store.updateTicket(ticket.id, update: update)
-                isEditing = false
+                edits.isEditing = false
             } catch {
-                saveError = error.localizedDescription
+                edits.saveError = error.localizedDescription
             }
         }
     }
 
     private func deleteTicket() {
-        isSaving = true
+        edits.isSaving = true
 
-        Task {
-            defer { isSaving = false }
+        Task { [edits] in
+            defer { edits.isSaving = false }
             do {
                 try await store.deleteTicket(ticket.id)
                 close()
             } catch {
-                saveError = error.localizedDescription
+                edits.saveError = error.localizedDescription
             }
         }
     }
+}
+
+// MARK: - Unsaved edits
+
+/// One ticket's unsaved edits, and how saving them is going.
+@Observable
+final class TicketEdits {
+    var isEditing = false
+    var draftTitle = ""
+    var draftType = TicketType.story
+    var draftStatus = TicketStatus.backlog
+    var draftPriority = TicketPriority.medium
+    var draftDescription = ""
+    var draftAssignee = ""
+    var isSaving = false
+    var saveError: String?
 }
 
 // MARK: - Preview

@@ -64,11 +64,11 @@ private struct MermaidWebView: PlatformViewRepresentable {
 
     #if os(macOS)
     func makeNSView(context: Context) -> WKWebView { makeWebView(context) }
-    func updateNSView(_ web: WKWebView, context: Context) { load(web) }
+    func updateNSView(_ web: WKWebView, context: Context) { load(web, context.coordinator) }
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) { stopListening(web) }
     #else
     func makeUIView(context: Context) -> WKWebView { makeWebView(context) }
-    func updateUIView(_ web: WKWebView, context: Context) { load(web) }
+    func updateUIView(_ web: WKWebView, context: Context) { load(web, context.coordinator) }
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) { stopListening(web) }
     #endif
 
@@ -99,7 +99,12 @@ private struct MermaidWebView: PlatformViewRepresentable {
         return web
     }
 
-    func load(_ web: WKWebView) {
+    /// Loads the page once per source. SwiftUI also updates the view when its
+    /// size or surroundings change, and a reload then would cut off a page
+    /// that is still loading, which reports that as a failure.
+    private func load(_ web: WKWebView, _ coordinator: Coordinator) {
+        guard coordinator.loadedSource != source else { return }
+        coordinator.loadedSource = source
         web.loadHTMLString(html(for: source), baseURL: URL(string: "https://localhost/"))
     }
 
@@ -178,6 +183,7 @@ private struct MermaidWebView: PlatformViewRepresentable {
     // MARK: Coordinator
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
+        var loadedSource: String?
         let onHeight: (CGFloat) -> Void
         let onFail: () -> Void
 

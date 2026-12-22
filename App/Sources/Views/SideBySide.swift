@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A main view with an inspector beside it where there's room, and in a sheet
-/// where there isn't.
+/// where there isn't. The main view gets its navigation stack here, because
+/// where the stack goes depends on the device.
 ///
 /// - iPad and Mac use the system inspector, whose edge can be dragged.
 /// - Vision Pro has no system inspector, so it gets a panel that works alike.
@@ -20,11 +21,11 @@ struct SideBySide<Primary: View, Inspector: View>: View {
 
     var body: some View {
         #if os(tvOS)
-        primary.fullScreenCover(isPresented: $isPresented) {
+        stack.fullScreenCover(isPresented: $isPresented) {
             inspector.presentationBackground(.ultraThickMaterial)
         }
         #elseif os(visionOS)
-        ResizablePanel(isPresented: isPresented) { primary } panel: { inspector }
+        ResizablePanel(isPresented: isPresented) { stack } panel: { inspector }
         #elseif os(iOS)
         if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
             // Not a guess at the screen size: only an iPhone can have a fold.
@@ -37,9 +38,26 @@ struct SideBySide<Primary: View, Inspector: View>: View {
         #endif
     }
 
-    #if os(iOS) || os(macOS)
+    private var stack: some View {
+        NavigationStack { primary }
+    }
+
+    #if os(iOS)
+    /// Inside the stack, so the board has the window's only toolbar. With one
+    /// each for the board and the inspector, iPad's tab bar covers both once
+    /// the sidebar has been opened and closed.
     private var systemInspector: some View {
-        primary.inspector(isPresented: $isPresented) {
+        NavigationStack { withInspector(primary) }
+    }
+    #elseif os(macOS)
+    private var systemInspector: some View {
+        withInspector(stack)
+    }
+    #endif
+
+    #if os(iOS) || os(macOS)
+    private func withInspector(_ content: some View) -> some View {
+        content.inspector(isPresented: $isPresented) {
             inspectorContent.inspectorColumnWidth(
                 min: InspectorWidth.min, ideal: InspectorWidth.ideal, max: InspectorWidth.max
             )
@@ -55,7 +73,10 @@ struct SideBySide<Primary: View, Inspector: View>: View {
         if isPresented { inspector } else { Color.clear }
     }
     #else
-    private var inspectorContent: Inspector { inspector }
+    private var inspectorContent: some View {
+        // Also as a sheet: its toolbar would stay behind, in the board's.
+        inspector.environment(\.inspectorHasOwnHeader, true)
+    }
     #endif
 
     #if os(iOS)
@@ -63,7 +84,7 @@ struct SideBySide<Primary: View, Inspector: View>: View {
     private var foldable: some View {
         let isBeside = isPresented && width == .regular
         return ArrangementView {
-            primary.splitArrangementLayoutRatio(isBeside ? nil : 1)
+            stack.splitArrangementLayoutRatio(isBeside ? nil : 1)
         } secondary: {
             if isBeside { inspector }
         }
@@ -77,6 +98,35 @@ struct SideBySide<Primary: View, Inspector: View>: View {
         }
     }
     #endif
+}
+
+extension EnvironmentValues {
+    /// Whether the inspector shows its title and buttons itself, because the
+    /// window's toolbar belongs to the board.
+    @Entry var inspectorHasOwnHeader = false
+}
+
+/// The title and buttons at the top of an inspector that has no toolbar.
+struct InspectorHeader<Leading: View, Trailing: View>: View {
+    let title: String
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack {
+            leading.frame(maxWidth: .infinity, alignment: .leading)
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .layoutPriority(1)
+                .accessibilityAddTraits(.isHeader)
+            trailing.frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
 }
 
 enum InspectorWidth {

@@ -357,6 +357,9 @@ struct BoardScreen<Leading: View>: View {
     @Environment(\.horizontalSizeClass) private var width
     @State private var selectedTicket: Ticket?
     @State private var showsInspector = false
+    /// Kept here because the ticket's view is rebuilt when the window is
+    /// resized or the phone is folded.
+    @State private var edits = TicketEdits()
 
     private var isWide: Bool {
         #if os(tvOS)
@@ -372,6 +375,8 @@ struct BoardScreen<Leading: View>: View {
         Binding(
             get: { showsInspector ? selectedTicket : nil },
             set: {
+                // A new ticket starts with its own unsaved edits, not the last one's.
+                if $0?.id != selectedTicket?.id { edits = TicketEdits() }
                 selectedTicket = $0
                 showsInspector = $0 != nil
             }
@@ -380,28 +385,27 @@ struct BoardScreen<Leading: View>: View {
 
     var body: some View {
         SideBySide(isPresented: $showsInspector) {
-            NavigationStack {
-                BoardView(selectedTicket: selection, isWide: isWide) { leading }
-                    .toolbar {
-                        #if !os(tvOS)
-                        if isWide, !showsInspector {
-                            ToolbarItem(placement: .trailingBar) {
-                                Button("Show Inspector", systemImage: "sidebar.trailing") {
-                                    showsInspector = true
-                                }
+            BoardView(selectedTicket: selection, isWide: isWide) { leading }
+                .toolbar {
+                    #if !os(tvOS)
+                    if isWide, !showsInspector {
+                        ToolbarItem(placement: .trailingBar) {
+                            Button("Show Inspector", systemImage: "sidebar.trailing") {
+                                showsInspector = true
                             }
                         }
-                        #endif
                     }
-            }
+                    #endif
+                }
         } inspector: {
             NavigationStack {
                 if let ticket = selectedTicket {
-                    // A new ticket starts with its own unsaved edits, not the last one's.
-                    TicketDetailView(ticket: ticket, isInspector: isWide) { showsInspector = false }
+                    TicketDetailView(ticket: ticket, edits: edits, isInspector: isWide) {
+                        showsInspector = false
+                    }
                         .id(ticket.id)
                 } else {
-                    noSelection
+                    NoSelectionView { showsInspector = false }
                 }
             }
         }
@@ -418,20 +422,36 @@ struct BoardScreen<Leading: View>: View {
         }
         #endif
     }
+}
 
-    private var noSelection: some View {
+/// What an open inspector shows before a ticket is chosen.
+private struct NoSelectionView: View {
+    let hide: () -> Void
+    @Environment(\.inspectorHasOwnHeader) private var hasOwnHeader
+
+    var body: some View {
         ContentUnavailableView(
             "No Ticket Selected",
             systemImage: "rectangle.trailinghalf.inset.filled",
             description: Text("Select a ticket to see its details.")
         )
         #if !os(tvOS)
+        .safeAreaInset(edge: .top) {
+            if hasOwnHeader {
+                InspectorHeader(title: "") { hideButton } trailing: { EmptyView() }
+            }
+        }
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Hide Inspector", systemImage: "sidebar.trailing") { showsInspector = false }
+            if !hasOwnHeader {
+                ToolbarItem(placement: .cancellationAction) { hideButton }
             }
         }
         #endif
+    }
+
+    private var hideButton: some View {
+        Button("Hide Inspector", systemImage: "sidebar.trailing", action: hide)
+            .labelStyle(.iconOnly)
     }
 }
 
