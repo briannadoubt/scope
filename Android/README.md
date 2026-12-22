@@ -5,7 +5,7 @@ Kotlin, Jetpack Compose and Material 3. It needs Android 8.0 or later.
 
 ## Build and run
 
-You need JDK 21 and the Android SDK (platform 37.1).
+You need JDK 21 and the Android SDK (platform 37.2, build-tools 37.0.0).
 
 ```bash
 cd Android
