@@ -1,0 +1,38 @@
+# Checks that the hosted hub and its database answer, and opens an issue if not.
+# Off until the repository variable HUB_OPS is "on". GitHub may start scheduled
+# runs late, so expect to hear within about half an hour, not seconds.
+name: Hub health
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: hub-health
+
+jobs:
+  check:
+    if: vars.HUB_OPS == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the hub
+        id: hub
+        continue-on-error: true
+        run: scripts/check-hub.sh https://scope-hub.fly.dev 6
+      - name: Alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ steps.hub.outcome }}" = "success" ]; then
+            scripts/hub-alert.sh close "The hosted hub is not responding"
+          else
+            scripts/hub-alert.sh open "The hosted hub is not responding" "The hub or its database failed 6 checks over a minute. See docs/deploy.md."
+          fi

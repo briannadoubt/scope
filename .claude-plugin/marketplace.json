@@ -1,0 +1,14 @@
+{
+  "name": "scope",
+  "description": "Scope kanban boards for agents and people.",
+  "owner": {
+    "name": "Brianna Doubt"
+  },
+  "plugins": [
+    {
+      "name": "scope",
+      "source": "./plugins/scope",
+      "description": "Plan, track and coordinate work on Scope boards, on this computer or online."
+    }
+  ]
+}

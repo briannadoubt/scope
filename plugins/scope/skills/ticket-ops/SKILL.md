@@ -1,6 +1,6 @@
 ---
 name: ticket-ops
-description: Create, edit, comment, link, prioritize, and close Scope tickets from Codex. Use when the user asks for ticket changes or when work progress should be recorded.
+description: Create, edit, comment, link, prioritize, and close Scope tickets for the user. Use when the user asks for ticket changes or when work progress should be recorded.
 metadata:
   short-description: Operate Scope tickets
 ---
@@ -18,12 +18,12 @@ Use CLI commands rather than editing `.scope/scope.db`.
 Common operations:
 
 ```bash
-scope status SCP-123 in_progress --by codex
+scope status SCP-123 in_progress --by AGENT_ID
 scope ticket edit SCP-123 --priority high
-scope comment SCP-123 "Useful implementation note." --by codex
+scope comment SCP-123 "Useful implementation note." --by AGENT_ID
 scope link add SCP-123 blocked_by SCP-130
-scope status SCP-123 done --by codex
+scope status SCP-123 done --by AGENT_ID
 ```
 
-For several changes, use `scope batch --by codex` so readers see one coherent
+For several changes, use `scope batch --by AGENT_ID` so readers see one coherent
 history entry sequence.

@@ -1077,7 +1077,13 @@ button { font-family: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .remote-disconnect { color: var(--red); }
-.remote-connect-cta { color: var(--accent); }
+
+/* Where a board is kept (SCP-360). */
+.board-kind {
+  margin-left: 8px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px;
+  font-size: 10px; font-weight: 500; color: var(--text-muted); white-space: nowrap;
+}
+.board-kind.online { color: var(--accent); border-color: var(--accent); }
 
 /* ------- Add a board chooser (SCP-239) ------- */
 .addboard-choices { display: flex; flex-direction: column; gap: 8px; }

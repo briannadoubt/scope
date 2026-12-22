@@ -68,7 +68,7 @@ export async function upsertAccount(pool, { email, name = null, provider = null,
  * Create a project (a tenant) and make the creator its owner, atomically.
  * @returns {Promise<{ tenantId: string }>}
  */
-export async function createProject(pool, { name, ownerAccountId, tenantId, now } = {}) {
+export async function createProject(pool, { name, ownerAccountId, tenantId, now, importing = false } = {}) {
   if (!name) throw new Error('createProject: name required');
   if (!ownerAccountId) throw new Error('createProject: ownerAccountId required');
   const tid = tenantId || id('tnt');
@@ -77,8 +77,8 @@ export async function createProject(pool, { name, ownerAccountId, tenantId, now 
   try {
     await client.query('BEGIN');
     await client.query(
-      `INSERT INTO projects (tenant_id, name, created_by, created_at) VALUES ($1,$2,$3,$4)`,
-      [tid, name, ownerAccountId, ts]
+      `INSERT INTO projects (tenant_id, name, created_by, created_at, importing) VALUES ($1,$2,$3,$4,$5)`,
+      [tid, name, ownerAccountId, ts, importing]
     );
     await client.query(
       `INSERT INTO memberships (tenant_id, account_id, role, created_at) VALUES ($1,$2,'owner',$3)`,
@@ -252,6 +252,6 @@ export async function listMemberships(pool, accountId) {
   return (await pool.query(
     `SELECT m.tenant_id, m.role, p.name
        FROM memberships m JOIN projects p ON p.tenant_id=m.tenant_id
-      WHERE m.account_id=$1 AND p.archived_at IS NULL ORDER BY p.created_at`, [accountId]
+      WHERE m.account_id=$1 AND p.archived_at IS NULL AND NOT p.importing ORDER BY p.created_at`, [accountId]
   )).rows;
 }

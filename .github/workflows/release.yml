@@ -224,5 +224,8 @@ jobs:
   deploy:
     name: Deploy hosted hub
     needs: release
+    permissions:
+      contents: read
+      issues: write
     uses: ./.github/workflows/deploy.yml
     secrets: inherit

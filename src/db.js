@@ -28,14 +28,15 @@ export function ensureScopeGitignore(scopeDir) {
 
 /**
  * Walk up from `start` looking for a `.scope/` directory.
- * Returns the absolute path to the .scope directory, or null.
+ * Returns the absolute path to the .scope directory, or null. Pass
+ * `useEnv: false` when the caller named the folder, so SCOPE_DIR cannot override it.
  */
-export function findScopeDir(start = process.cwd()) {
+export function findScopeDir(start = process.cwd(), { useEnv = true } = {}) {
   // An explicit SCOPE_DIR (hosted deploys point this at the persistent volume,
   // e.g. /data/.scope) is authoritative and short-circuits the upward walk
   // (SCP-163). Only honored when it already exists, so `init` can still create it.
   const env = process.env.SCOPE_DIR;
-  if (env && existsSync(env)) return resolve(env);
+  if (useEnv && env && existsSync(env)) return resolve(env);
 
   let dir = resolve(start);
   const root = resolve('/');

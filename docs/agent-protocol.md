@@ -85,6 +85,7 @@ This build writes event format 3, reads formats 1, 2, 3, and requires readers th
 
 ## Commands
 
+- `scope mcp [options]` — Run the Scope MCP server over stdio. Agent plugins start this; it is not for direct use.
 - `scope init [options]` — Create a .scope/ directory in the current folder.
 - `scope capabilities [options]` — Print the executable agent protocol, schemas, enums, and workspace-specific vocabulary.
 - `scope doctor [options]` — Audit the event log and rebuildable cache. With --repair, rebuild only the cache; source events are never deleted.
@@ -173,6 +174,9 @@ This build writes event format 3, reads formats 1, 2, 3, and requires readers th
 - `scope batch [options]` — Apply many operations atomically (all succeed or none). Reads a JSON array of ops from --file or stdin. This is the supported way to do bulk/compound edits — never edit scope.db directly.
 - `scope sync [options]` — Sync this workspace with a remote hub: push local events, pull the remote back.
 - `scope connect [options]` — Connect this workspace to Scope Cloud, write the safe remote pointer, and run the first sync.
+- `scope move [options] [command]` — Move this board between this computer and online.
+- `scope move online [options]` — Copy this local board to a new online board, check the copy, then use it in this folder. Keeps a backup.
+- `scope move local [options]` — Copy this online board to this computer, check the copy, then use it in this folder. The online board is kept.
 - `scope events [options] [command]` — Inspect or migrate the Scope event-log storage mode.
 - `scope events status [options]` — Show where this workspace stores events and cache data.
 - `scope events move-to-local [options]` — Move repo .scope/events into machine-local Scope storage.

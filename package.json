@@ -39,6 +39,8 @@
     "src",
     "docs",
     "plugins",
+    ".claude-plugin",
+    ".agents",
     "skills",
     "LICENSE"
   ],

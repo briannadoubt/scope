@@ -182,7 +182,7 @@ async function init() {
     // SCP-242: a fresh clone with a committed remote.json but no connection yet
     // gets the "linked — connect to load" hero rather than the generic hint.
     else if (isLinkedNotConnected()) renderRemoteLinkOnboarding();
-    else renderEmpty('No workspaces attached. Run `scope serve` in a repo with a .scope/ directory.');
+    else renderEmpty();
     return;
   }
   updateBreadcrumb();
@@ -252,8 +252,29 @@ function currentWorkspaceObj() {
  * /api/projects (list) and /auth/keys take no project id, so they don't use this.
  */
 function collabProject() {
-  return state.meta?.hosted ? state.currentWorkspace : state.meta?.remote?.project;
+  return state.meta?.hosted ? state.currentWorkspace : hubLink()?.project;
 }
+
+/**
+ * SCP-360: the hosted hub behind the board on screen, or null for a board kept on
+ * this computer. An online board brings its own; otherwise it is the older
+ * two-way sync link of this server's folder.
+ */
+function hubLink() {
+  if (state.meta?.hosted) return null;
+  const online = currentWorkspaceObj()?.online;
+  if (!online) return state.meta?.remote || null;
+  const w = currentWorkspaceObj();
+  return {
+    url: online.url, project: online.project, role: online.role, projectName: w.name || w.label,
+    connected: online.status === 'connected', status: online.status, online: true,
+  };
+}
+
+const ONLINE_STATUS = {
+  connecting: 'connecting…', connected: 'connected', offline: 'can’t be reached',
+  signed_out: 'signed out', no_access: 'no access',
+};
 
 /**
  * SCP-235: is the per-user collaboration control-plane (members, API keys,
@@ -261,7 +282,7 @@ function collabProject() {
  * also when a local board is bound to and connected to a remote project.
  */
 function collabEnabled() {
-  return !!(state.meta?.hosted || state.meta?.remote?.connected);
+  return !!(state.meta?.hosted || hubLink()?.connected);
 }
 
 /**
@@ -271,8 +292,8 @@ function collabEnabled() {
  */
 function collabRole() {
   if (state.meta?.hosted) return currentWorkspaceObj()?.role || null;
-  if (state.meta?.remote?.connected) return state.meta.remote.role || null;
-  return null;
+  const link = hubLink();
+  return link?.connected ? link.role || null : null;
 }
 
 function updateBreadcrumb() {
@@ -291,7 +312,7 @@ function updateBreadcrumb() {
     }
     wsEl.appendChild(document.createTextNode(w.name || w.label));
   } else {
-    wsEl.textContent = state.workspaces.length ? 'Select workspace' : 'No workspaces';
+    wsEl.textContent = state.workspaces.length ? 'Select a board' : 'No boards';
   }
   applyRoleChrome();
   updateViewTrigger();
@@ -352,6 +373,7 @@ async function refresh() {
   // The graph view repurposes #board with its own host class; clear it on every
   // refresh so non-graph views aren't constrained by the graph's layout rules.
   document.getElementById('board').classList.remove('graph-host', 'coordination-host');
+  if (onlineBoardBlocked()) return renderOnlineProblem();
   if (state.view === 'coordination') return renderCoordination();
   await loadEpicsForFilter();
   if (state.view === 'overview') return renderOverview();
@@ -365,6 +387,49 @@ async function refresh() {
   renderBoard();
   animateCardMoves(oldPositions);
   if (state.autoScroll) scrollToMovedCards(moved, 380);
+}
+
+/** SCP-360: is this an online board that can't be shown right now? */
+function onlineBoardBlocked() {
+  return ['offline', 'signed_out', 'no_access'].includes(currentWorkspaceObj()?.online?.status);
+}
+
+/** Say why an online board can't be shown. Other boards keep working. */
+function renderOnlineProblem() {
+  const w = currentWorkspaceObj();
+  const { url, status } = w.online;
+  const login = `scope auth login --remote ${url}`;
+  const [title, text] = {
+    signed_out: ['Sign in to see this board', `This board is kept online at <code>${escapeHtml(url)}</code>, and this computer isn’t signed in. Run this in a terminal, and the board will open here:`],
+    no_access: ['You don’t have access to this board', `Your account at <code>${escapeHtml(url)}</code> can’t see this board. It may have been archived, or you may need an invite from its owner. To use another account, run:`],
+    offline: ['This board can’t be reached', `This board is kept online at <code>${escapeHtml(url)}</code>, which isn’t answering. It will open here as soon as the connection is back. Boards on this computer aren’t affected.`],
+  }[status];
+  state.board = null;
+  lastBoardHash = '';
+  const root = document.getElementById('board');
+  root.classList.remove('swim', 'graph-host', 'coordination-host');
+  root.style.display = '';
+  root.classList.add('board-empty-wrap');
+  root.innerHTML = `
+    <div class="board-empty" role="status">
+      <h2 class="board-empty-title">${title}</h2>
+      <p class="board-empty-desc">${text}</p>
+      ${status === 'offline' ? '' : `<p class="board-empty-desc"><code>${escapeHtml(login)}</code></p>`}
+      <div class="board-empty-actions">
+        ${status === 'offline' ? '' : '<button type="button" class="btn primary" id="online-copy">Copy command</button>'}
+        <button type="button" class="btn" id="online-retry">Try again</button>
+      </div>
+    </div>`;
+  root.querySelector('#online-copy')?.addEventListener('click', async (e) => {
+    const button = e.currentTarget;
+    await navigator.clipboard?.writeText(login);
+    button.textContent = 'Copied';
+  });
+  root.querySelector('#online-retry').addEventListener('click', async () => {
+    await api(`/api/workspaces/${encodeURIComponent(w.id)}/reconnect`, { method: 'POST' });
+    await reloadWorkspaces();
+    await refresh();
+  });
 }
 
 async function loadEpicsForFilter() {
@@ -566,9 +631,8 @@ function openBreadcrumbPopover() {
   // project instead of attaching a local .scope/ dir (meaningless when hosted).
   const hosted = !!state.meta?.hosted;
   const remote = state.meta?.remote || null;
-  // SCP-236: surface the remote binding right in the switcher — a connected
-  // banner (with Disconnect), or a "Connect to a remote…" CTA on a plain local
-  // board. Hosted hubs manage projects, not bindings, so neither appears there.
+  // SCP-236: a folder still using the older two-way sync shows its link here, with
+  // Disconnect. New online boards are ordinary entries in the list (SCP-360).
   let remotePane = '';
   if (!hosted) {
     if (remote) {
@@ -585,11 +649,6 @@ function openBreadcrumbPopover() {
           </div>
           <button type="button" class="pane-foot remote-disconnect" id="bc-disconnect">Disconnect</button>
         </div>`;
-    } else {
-      remotePane = `
-        <div class="remote-pane">
-          <button type="button" class="pane-foot remote-connect-cta" id="bc-connect">☁ Connect to a remote…</button>
-        </div>`;
     }
   }
   // SCP-240: a hosted hub never creates projects from its own UI — projects
@@ -601,7 +660,7 @@ function openBreadcrumbPopover() {
     : '<button type="button" class="pane-foot" id="bc-attach">＋ Add a board…</button>';
   pop.innerHTML = `
     <div class="pane pane-workspaces">
-      <div class="pane-head">${hosted ? 'Projects' : 'Workspaces'}</div>
+      <div class="pane-head">${hosted ? 'Projects' : 'Boards'}</div>
       <div class="pane-list" id="bc-ws-list"></div>
       ${footerBtn}
     </div>
@@ -618,9 +677,11 @@ function openBreadcrumbPopover() {
       if (w.id === state.currentWorkspace) item.classList.add('active');
       const subtitle = hosted
         ? ['cloud project', w.role, shortId(w.id)].filter(Boolean).join(' · ')
-        : ['local workspace', w.scope_dir].filter(Boolean).join(' · ');
+        : w.online
+          ? [w.online.status === 'connected' ? w.role : ONLINE_STATUS[w.online.status], w.scope_dir].filter(Boolean).join(' · ')
+          : w.scope_dir;
       item.innerHTML = `
-        <span class="pane-item-label">${w.key ? `<span class="pkey">${escapeHtml(w.key)}</span> ` : ''}${escapeHtml(w.name || w.label)}</span>
+        <span class="pane-item-label">${w.key ? `<span class="pkey">${escapeHtml(w.key)}</span> ` : ''}${escapeHtml(w.name || w.label)}${hosted ? '' : `<span class="board-kind${w.online ? ' online' : ''}">${w.online ? 'Online' : 'This computer'}</span>`}</span>
         <span class="pane-item-sub">${escapeHtml(subtitle)}</span>
       `;
       item.addEventListener('click', async () => {
@@ -640,7 +701,7 @@ function openBreadcrumbPopover() {
       wsList.appendChild(item);
     }
     if (state.workspaces.length === 0) {
-      wsList.innerHTML = '<div class="pane-empty">No workspaces attached.</div>';
+      wsList.innerHTML = '<div class="pane-empty">No boards yet.</div>';
     }
   };
 
@@ -651,17 +712,14 @@ function openBreadcrumbPopover() {
     openAddBoardModal();
   });
 
-  // SCP-236: remote bind/unbind from the switcher.
-  pop.querySelector('#bc-connect')?.addEventListener('click', () => {
-    closePopover();
-    openConnectRemoteModal();
-  });
   pop.querySelector('#bc-disconnect')?.addEventListener('click', () => {
     closePopover();
     disconnectRemote();
   });
 
   renderWsList();
+  // Status can have changed since the list was loaded.
+  if (!hosted) reloadWorkspaces().then(renderWsList).catch(() => {});
 }
 
 function openViewPopover() {
@@ -876,7 +934,7 @@ function openOverflowMenu() {
   // Collaboration items (per-user identity): members panel (SCP-191), API keys
   // (SCP-174). Available on a hosted hub AND on a local board bound+connected to
   // a remote project (SCP-235) — both expose the same proxied endpoints.
-  const remote = state.meta?.remote || null;
+  const remote = hubLink();
   const collab = collabEnabled();
   // SCP-236: when bound+connected, head the menu with the remote target and a
   // Disconnect action (instead of hosted's Sign out). A hosted hub keeps Sign out.
@@ -887,14 +945,15 @@ function openOverflowMenu() {
       collabItems += `
         <div class="menu-head remote-menu-head" title="${escapeHtml(remote.url)}">
           <span class="remote-status-dot connected" aria-hidden="true"></span>
-          Connected to ${escapeHtml(remote.projectName || remote.project)}
+          ${remote.online ? 'Online board' : 'Connected to'} ${escapeHtml(remote.projectName || remote.project)}
           <span class="remote-menu-sub">${escapeHtml(remote.url)}</span>
         </div>`;
     }
     collabItems += `
       <button type="button" class="menu-item" data-act="members"><span class="mi-icon">👥</span> Members &amp; sharing</button>
-      <button type="button" class="menu-item" data-act="apikeys"><span class="mi-icon">🔑</span> API keys</button>`;
-    collabItems += remote?.connected
+      <button type="button" class="menu-item" data-act="apikeys"><span class="mi-icon">🔑</span> API keys</button>
+      <button type="button" class="menu-item" data-act="apps"><span class="mi-icon">🔌</span> Connected apps</button>`;
+    if (!remote?.online) collabItems += remote?.connected
       ? '<button type="button" class="menu-item" data-act="disconnect"><span class="mi-icon">⏏</span> Disconnect</button>'
       : '<button type="button" class="menu-item" data-act="signout"><span class="mi-icon">⏏</span> Sign out</button>';
   } else if (!state.meta?.hosted && remote) {
@@ -904,15 +963,15 @@ function openOverflowMenu() {
       <div class="menu-sep"></div>
       <div class="menu-head remote-menu-head" title="${escapeHtml(remote.url)}">
         <span class="remote-status-dot" aria-hidden="true"></span>
-        ${escapeHtml(remote.projectName || remote.project)} · offline
+        ${escapeHtml(remote.projectName || remote.project)} · ${remote.online ? ONLINE_STATUS[remote.status] : 'offline'}
         <span class="remote-menu-sub">${escapeHtml(remote.url)}</span>
       </div>
-      <button type="button" class="menu-item" data-act="disconnect"><span class="mi-icon">⏏</span> Disconnect</button>`;
+      ${remote.online ? '' : '<button type="button" class="menu-item" data-act="disconnect"><span class="mi-icon">⏏</span> Disconnect</button>'}`;
   } else if (!state.meta?.hosted) {
-    // SCP-236: a plain local board (not hosted, not bound) can connect to a hub.
+    // A board on this computer can be moved online (SCP-359).
     collabItems += `
       <div class="menu-sep"></div>
-      <button type="button" class="menu-item" data-act="connect"><span class="mi-icon">☁</span> Connect to a remote…</button>`;
+      <button type="button" class="menu-item" data-act="move-online"><span class="mi-icon">☁</span> Move online…</button>`;
   }
   pop.innerHTML = `
     <button type="button" class="menu-item" data-act="refresh"><span class="mi-icon">↻</span> Refresh</button>
@@ -951,7 +1010,8 @@ function openOverflowMenu() {
       }
       else if (act === 'members') openMembersModal();
       else if (act === 'apikeys') openApiKeysModal();
-      else if (act === 'connect') openConnectRemoteModal();   // SCP-236
+      else if (act === 'apps') openConnectedAppsModal();
+      else if (act === 'move-online') openMoveOnlineModal();
       else if (act === 'disconnect') disconnectRemote();       // SCP-236
       else if (act === 'signout') {
         try { await api('/auth/logout', { method: 'POST' }); } catch {}
@@ -1031,6 +1091,67 @@ async function openApiKeysModal() {
   await renderList();
 }
 
+/** Apps this account has let in through "Sign in with Scope" (SCP-360). */
+async function openConnectedAppsModal() {
+  const modal = openModal(`
+    <div class="modal-head"><h2>Connected apps</h2></div>
+    <p class="modal-sub">Apps such as Claude and Codex that you allowed to use your online boards.</p>
+    <div id="app-list" class="apikey-list">Loading…</div>
+    <div id="app-err" class="modal-error" role="alert"></div>
+  `);
+  const listEl = modal.querySelector('#app-list');
+  async function renderList() {
+    try {
+      const apps = await api('/auth/connections');
+      listEl.innerHTML = apps.length
+        ? apps.map((a) => `
+          <div class="apikey-row">
+            <span class="apikey-id">${escapeHtml(a.name || 'Unnamed app')}
+              <code>${escapeHtml(a.board ? a.board_name || a.board : 'all boards')} · ${a.last_used_at ? `used ${escapeHtml(relativeTime(a.last_used_at))}` : 'not used yet'}</code></span>
+            <button type="button" class="link-btn" data-app="${escapeHtml(a.id)}" aria-label="Remove ${escapeHtml(a.name || 'app')}">Remove</button>
+          </div>`).join('')
+        : '<div class="pane-empty">No apps connected yet.</div>';
+    } catch (e) {
+      listEl.innerHTML = `<div class="modal-error">${escapeHtml(e.message)}</div>`;
+      return;
+    }
+    listEl.querySelectorAll('[data-app]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try {
+        await api(`/auth/connections/${encodeURIComponent(b.dataset.app)}`, { method: 'DELETE' });
+        await renderList();
+      } catch (e) {
+        b.disabled = false;
+        modal.querySelector('#app-err').textContent = e.message;
+      }
+    }));
+  }
+  await renderList();
+}
+
+function openMoveOnlineModal() {
+  const w = currentWorkspaceObj();
+  const folder = String(w?.scope_dir || '').replace(/\/\.scope\/?$/, '');
+  const command = `cd '${folder.replaceAll("'", "'\\''")}' && scope move online`;
+  const modal = openModal(`
+    <h3>Move this board online</h3>
+    <p class="modal-sub">The board and its history are copied to your online account and checked,
+      then this folder switches to the online copy. A backup stays on this computer.
+      Run this in a terminal:</p>
+    <p class="modal-sub"><code>${escapeHtml(command)}</code></p>
+    <div class="modal-actions">
+      <button class="btn ghost" id="mv-close" type="button">Close</button>
+      <button class="btn primary" id="mv-copy" type="button">Copy command</button>
+    </div>
+  `);
+  modal.querySelector('#mv-close').addEventListener('click', closeModal);
+  modal.querySelector('#mv-copy').addEventListener('click', async (e) => {
+    const button = e.currentTarget;
+    await navigator.clipboard?.writeText(command);
+    button.textContent = 'Copied';
+  });
+}
+
 /* ------- projects: create / members / invites / lifecycle (SCP-191) -------
  * Everything in this section is hosted-only: the entry points (switcher
  * footer, overflow menu, welcome card, ?invite= boot hook) are all gated on
@@ -1105,7 +1226,7 @@ function renderHostedWelcome() {
  * board. Never on a hosted hub (it manages projects, not local bindings).
  */
 function isLinkedNotConnected() {
-  if (state.meta?.hosted) return false;
+  if (state.meta?.hosted || currentWorkspaceObj()?.online) return false;
   const link = state.meta?.remoteLink;
   if (!link) return false;
   const remote = state.meta?.remote;
@@ -1223,7 +1344,7 @@ async function openMembersModal() {
     return toast('Select a project first.', { variant: 'info' });
   }
   const w = currentWorkspaceObj();
-  const remote = state.meta?.remote || null;
+  const remote = hubLink();
   const tidPath = encodeURIComponent(tid);
   // Role + display name come from the remote binding when bound, else the
   // hosted workspace entry.
@@ -1277,12 +1398,15 @@ async function openMembersModal() {
   // and compare that instead of the workspace list.
   async function resync() {
     if (remote?.connected) {
-      await reloadMeta();
-      const newRole = state.meta?.remote?.role || null;
-      if (!state.meta?.remote?.connected) {
+      if (remote.online) await reloadWorkspaces();
+      else await reloadMeta();
+      const now = hubLink();
+      const newRole = now?.role || null;
+      if (!now?.connected) {
         // Lost the binding (e.g. removed ourselves on the hub) — back to local.
         closeModal();
         applyRoleChrome();
+        if (remote.online) await refresh();
         return;
       }
       if (newRole !== myRole) { openMembersModal(); return; }
@@ -1436,7 +1560,7 @@ async function openMembersModal() {
       await api(`/api/projects/${tidPath}`, { method: 'PATCH', body: { name } });
       // SCP-235: the bound project's name lives in meta.remote.projectName (the
       // chrome reads it from there); hosted boards show it via the workspace list.
-      if (remote?.connected) await reloadMeta();
+      if (remote?.connected && !remote.online) await reloadMeta();
       else await reloadWorkspaces(); // refreshes the breadcrumb too
       toast('Project renamed.', { variant: 'info' });
     } catch (e2) {
@@ -1465,13 +1589,18 @@ async function openMembersModal() {
       toast(`Archived ${projName}.`, { variant: 'info' });
       // SCP-235: a bound board's binding is now stale (project gone) — tear it
       // down; a hosted board moves to the next remaining project.
-      if (remote?.connected) await disconnectRemote({ silent: true });
-      else await switchToBoard(null);
+      await leaveBoardView();
     } catch (e) {
       archiveBtn.disabled = false;
       errEl.textContent = e.message;
     }
   });
+
+  async function leaveBoardView() {
+    if (remote?.online) { await reloadWorkspaces(); await refresh(); }
+    else if (remote?.connected) await disconnectRemote({ silent: true });
+    else await switchToBoard(null);
+  }
 
   modal.querySelector('#member-leave')?.addEventListener('click', async () => {
     if (!confirm(`Leave ${projName}? You’ll need a new invite to come back.`)) return;
@@ -1482,8 +1611,7 @@ async function openMembersModal() {
       toast(`Left ${projName}.`, { variant: 'info' });
       // SCP-235: after leaving, the bound credential no longer grants access —
       // disconnect; hosted boards fall back to the next remaining project.
-      if (remote?.connected) await disconnectRemote({ silent: true });
-      else await switchToBoard(null);
+      await leaveBoardView();
     }
   });
 
@@ -1783,6 +1911,8 @@ async function refreshPresence() {
   try {
     people = await api(`/api/projects/${encodeURIComponent(tid)}/presence`);
   } catch { return; }
+  if (collabProject() !== tid) return; // switched boards while waiting
+  pill = document.getElementById('presence-indicator'); // another refresh may have added it
   if (!pill) {
     pill = document.createElement('span');
     pill.id = 'presence-indicator';
@@ -1803,7 +1933,7 @@ async function refreshPresence() {
  */
 function updateRemoteStatus() {
   let chip = document.getElementById('remote-status');
-  const remote = state.meta?.remote || null;
+  const remote = hubLink();
   if (!remote) { if (chip) chip.hidden = true; return; }
   if (!chip) {
     chip = document.createElement('span');
@@ -1814,7 +1944,8 @@ function updateRemoteStatus() {
   }
   chip.hidden = false;
   chip.classList.toggle('connected', !!remote.connected);
-  chip.textContent = remote.connected ? '● connected' : '○ offline';
+  const label = remote.online ? ONLINE_STATUS[remote.status] : remote.connected ? 'connected' : 'offline';
+  chip.textContent = `${remote.connected ? '●' : '○'} ${remote.online && remote.connected ? 'online board' : label}`;
   chip.title = `${remote.url} · ${remote.projectName || remote.project}`;
 }
 
@@ -1937,9 +2068,12 @@ function startEventStream() {
       detail?.type === 'workspace.updated'
     ) {
       // Refresh the breadcrumb without dropping the user's selection.
+      const statusOf = () => { const w = currentWorkspaceObj(); return `${w?.kind} ${w?.online?.status}`; };
+      const before = statusOf();
       await reloadWorkspaces();
       if (state.currentWorkspace && state.workspaces.find((w) => w.id === state.currentWorkspace)) {
         updateBreadcrumb();
+        if (statusOf() !== before) await refresh().catch(() => {});
       } else if (state.workspaces.length) {
         // Our workspace went away — fall back to the first one.
         state.currentWorkspace = state.workspaces[0].id;
@@ -2210,11 +2344,20 @@ function burstConfetti() {
 
 /* ------------- board ------------- */
 
-function renderEmpty(msg) {
-  document.getElementById('board').innerHTML =
-    '<div class="empty">' +
-    (msg || 'No projects yet. Click <b>+ Project</b> to create one.') +
-    '</div>';
+function renderEmpty() {
+  if (state.meta?.hosted) return renderHostedWelcome();
+  const root = document.getElementById('board');
+  root.classList.add('board-empty-wrap');
+  root.innerHTML = `
+    <div class="board-empty">
+      <h2 class="board-empty-title">No boards yet</h2>
+      <p class="board-empty-desc">Add one for a folder, kept on this computer or online.
+        You can also run <code>scope init</code> in a repo.</p>
+      <div class="board-empty-actions">
+        <button type="button" class="btn primary" id="empty-add">Add a board</button>
+      </div>
+    </div>`;
+  root.querySelector('#empty-add').addEventListener('click', openAddBoardModal);
 }
 
 function isBoardEmpty(board) {
@@ -3734,92 +3877,131 @@ function searchRowHtml(t, i) {
     </div>`;
 }
 
-/**
- * SCP-239: the local "Add a board" chooser. A board can come from two places, so
- * this single entry point offers both as clearly-labelled choices:
- *   (a) Attach a local folder — point at an existing .scope/ dir (openAddWorkspaceModal).
- *   (b) Connect to a hub      — create a remote project from this repo, or join an
- *       existing one you were invited to (openConnectRemoteModal).
- * Hosted hubs never reach this (no footer button there — SCP-240).
- */
+/** Add a board, kept on this computer or online (SCP-360). */
 function openAddBoardModal() {
+  const choice = (id, icon, title, text) => `
+      <button type="button" class="addboard-choice" id="${id}">
+        <span class="addboard-choice-icon" aria-hidden="true">${icon}</span>
+        <span class="addboard-choice-text">
+          <span class="addboard-choice-title">${title}</span>
+          <span class="addboard-choice-sub">${text}</span>
+        </span>
+      </button>`;
   const modal = openModal(`
     <h3>Add a board</h3>
-    <p class="modal-sub">A board can live in a local <code>.scope/</code> folder,
-      or on a hub you connect this repo to.</p>
+    <p class="modal-sub">Every board belongs to a folder, usually a repo. Where should this one be kept?</p>
     <div class="addboard-choices">
-      <button type="button" class="addboard-choice" id="addboard-local">
-        <span class="addboard-choice-icon" aria-hidden="true">📁</span>
-        <span class="addboard-choice-text">
-          <span class="addboard-choice-title">Attach a local folder</span>
-          <span class="addboard-choice-sub">Open an existing <code>.scope/</code> directory on this machine.</span>
-        </span>
-      </button>
-      <button type="button" class="addboard-choice" id="addboard-connect">
-        <span class="addboard-choice-icon" aria-hidden="true">☁</span>
-        <span class="addboard-choice-text">
-          <span class="addboard-choice-title">Connect to a hub</span>
-          <span class="addboard-choice-sub">Create a new project from this repo, or join one you were invited to.</span>
-        </span>
-      </button>
+      ${choice('addboard-local', '💻', 'On this computer', 'Private to you, and works without a connection.')}
+      ${choice('addboard-online', '☁', 'Online', 'Use it from any computer, and share it with other people and agents.')}
     </div>
     <div class="modal-actions">
       <button class="btn ghost" id="addboard-cancel" type="button">Cancel</button>
     </div>
   `);
   modal.querySelector('#addboard-cancel').addEventListener('click', closeModal);
-  // Each choice replaces this chooser with the matching flow.
-  modal.querySelector('#addboard-local').addEventListener('click', () => {
-    openAddWorkspaceModal();
-  });
-  modal.querySelector('#addboard-connect').addEventListener('click', () => {
-    openConnectRemoteModal();
+  modal.querySelector('#addboard-local').addEventListener('click', openAddLocalBoardModal);
+  modal.querySelector('#addboard-online').addEventListener('click', openAddOnlineBoardModal);
+  modal.querySelector('#addboard-local').focus();
+}
+
+/** Create the board (or open the folder's existing one) and switch to it. */
+async function addBoard(body) {
+  const w = await api('/api/boards', { method: 'POST', body });
+  closeModal();
+  await reloadWorkspaces();
+  state.currentWorkspace = w.id;
+  localStorage.setItem('scope.workspace', w.id);
+  state.epicFilter = '';
+  state.view = 'board';
+  updateBreadcrumb();
+  startEventStream();
+  await refresh().catch(() => {});
+}
+
+function bindAddBoardForm(modal, read) {
+  const form = modal.querySelector('form');
+  const err = modal.querySelector('.error');
+  form.querySelector('[data-cancel]').addEventListener('click', closeModal);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    const button = form.querySelector('[type=submit]');
+    button.disabled = true;
+    try { await addBoard(read()); }
+    catch (e2) { err.textContent = e2.message; }
+    finally { button.disabled = false; }
   });
 }
 
-function openAddWorkspaceModal() {
+function openAddLocalBoardModal() {
   const modal = openModal(`
-    <h3>Attach a workspace</h3>
-    <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;">
-      Point at an existing <code>.scope/</code> directory. The hub will open
-      it, watch it for changes, and show its projects in the workspace picker.
-    </p>
-    <label>Path to .scope/ <input id="w-path" placeholder="/path/to/repo/.scope" /></label>
-    <label>Label (optional) <input id="w-label" placeholder="defaults to the repo dir name" /></label>
-    <div class="error" id="w-err"></div>
-    <div class="modal-actions">
-      <button class="btn ghost" id="w-cancel">Cancel</button>
-      <button class="btn primary" id="w-attach">Attach</button>
-    </div>
+    <h3>Add a board on this computer</h3>
+    <form>
+      <label>Folder <input id="b-folder" placeholder="/path/to/repo" autocomplete="off" required /></label>
+      <p class="modal-sub">If the folder already has a board, it opens as it is.</p>
+      <label>Name (optional) <input id="b-name" placeholder="for a new board" autocomplete="off" /></label>
+      <label>Key (optional) <input id="b-key" placeholder="such as APP" autocomplete="off" maxlength="10" /></label>
+      <div class="error" role="alert"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-cancel>Cancel</button>
+        <button class="btn primary" type="submit">Add board</button>
+      </div>
+    </form>
   `);
-  const pathInput = modal.querySelector('#w-path');
-  pathInput.focus();
-  modal.querySelector('#w-cancel').addEventListener('click', closeModal);
-  modal.querySelector('#w-attach').addEventListener('click', async () => {
-    const scope_dir = pathInput.value.trim();
-    const label = modal.querySelector('#w-label').value.trim() || undefined;
-    if (!scope_dir) {
-      modal.querySelector('#w-err').textContent = 'Path is required.';
-      return;
-    }
-    try {
-      const w = await api('/api/workspaces', {
-        method: 'POST',
-        body: { scope_dir, label },
-      });
-      closeModal();
-      // SSE will refresh the picker, but make the new workspace active immediately.
-      await reloadWorkspaces();
-      state.currentWorkspace = w.id;
-      localStorage.setItem('scope.workspace', w.id);
-      updateBreadcrumb();
-      if (eventSource) { try { eventSource.close(); } catch {} eventSource = null; }
-      startEventStream();
-      await refresh();
-    } catch (e) {
-      modal.querySelector('#w-err').textContent = e.message;
-    }
+  const value = (id) => modal.querySelector(id).value.trim() || undefined;
+  bindAddBoardForm(modal, () => ({ kind: 'local', folder: value('#b-folder'), name: value('#b-name'), key: value('#b-key') }));
+  modal.querySelector('#b-folder').focus();
+}
+
+async function openAddOnlineBoardModal() {
+  const modal = openModal('<h3>Add an online board</h3><div id="ob-body">Loading your boards…</div>');
+  const body = modal.querySelector('#ob-body');
+  let account;
+  try { account = await api('/api/boards/online'); }
+  catch (e) {
+    const signedOut = e.status === 401;
+    body.innerHTML = `
+      <p class="modal-sub">${signedOut ? 'This computer isn’t signed in yet. Run this in a terminal, then try again:' : escapeHtml(e.message)}</p>
+      ${signedOut ? '<p class="modal-sub"><code>scope auth login</code></p>' : ''}
+      <div class="modal-actions">
+        <button class="btn ghost" id="ob-cancel" type="button">Cancel</button>
+        <button class="btn primary" id="ob-retry" type="button">Try again</button>
+      </div>`;
+    body.querySelector('#ob-cancel').addEventListener('click', closeModal);
+    body.querySelector('#ob-retry').addEventListener('click', openAddOnlineBoardModal);
+    return;
+  }
+  body.innerHTML = `
+    <form>
+      <label>Folder <input id="b-folder" placeholder="/path/to/repo" autocomplete="off" required /></label>
+      <label>Board
+        <select id="b-project">
+          <option value="">Create a new board</option>
+          ${account.boards.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(`${b.key} · ${b.name}`)}</option>`).join('')}
+        </select>
+      </label>
+      <div id="b-new">
+        <label>Name <input id="b-name" autocomplete="off" required /></label>
+        <label>Key (optional) <input id="b-key" placeholder="such as APP" autocomplete="off" maxlength="10" /></label>
+      </div>
+      <p class="modal-sub">Kept at <code>${escapeHtml(account.url)}</code>.</p>
+      <div class="error" role="alert"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-cancel>Cancel</button>
+        <button class="btn primary" type="submit">Add board</button>
+      </div>
+    </form>`;
+  const project = body.querySelector('#b-project');
+  project.addEventListener('change', () => {
+    body.querySelector('#b-new').hidden = !!project.value;
+    body.querySelector('#b-name').required = !project.value;
   });
+  const value = (id) => body.querySelector(id).value.trim() || undefined;
+  bindAddBoardForm(modal, () => ({
+    kind: 'online', folder: value('#b-folder'), url: account.url,
+    ...(project.value ? { project: project.value } : { name: value('#b-name'), key: value('#b-key') }),
+  }));
+  body.querySelector('#b-folder').focus();
 }
 
 async function openTicketModal({ status = 'backlog', parent = '' } = {}) {
@@ -4906,6 +5088,7 @@ let lastLiveFeedHistoryId = 0;
 let lastLiveFeedCommentId = 0;
 
 function pushLiveFeed(detail) {
+  if (detail?.type === 'sync.applied') return; // the change itself is already listed
   if (!detail || !detail.type) return;
   // Drop workspace lifecycle events — they aren't ticket activity.
   if (detail.type.startsWith('workspace.')) return;

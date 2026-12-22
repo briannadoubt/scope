@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS projects (
   name        text NOT NULL,
   created_by  text NOT NULL REFERENCES accounts(id),
   created_at  text NOT NULL,
-  archived_at text                       -- non-null => archived (soft delete, SCP-192)
+  archived_at text,                      -- non-null => archived (soft delete, SCP-192)
+  importing   boolean NOT NULL DEFAULT false -- a local board is being copied in; hidden until it is complete (SCP-359)
 );
 
 -- account × project membership with a role -----------------------------------
@@ -138,6 +139,39 @@ CREATE TABLE IF NOT EXISTS tenant_aliases (
   PRIMARY KEY (tenant_id, alias)
 );
 CREATE INDEX IF NOT EXISTS idx_tenant_aliases_account ON tenant_aliases (tenant_id, account_id);
+
+-- connected apps (SCP-356) ---------------------------------------------------
+-- An AI client that a person approved. Codes and tokens are stored only as
+-- sha-256 hashes. Revoking the grant ends every token under it at once.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  id            text PRIMARY KEY,
+  name          text NOT NULL,
+  redirect_uris jsonb NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS oauth_grants (
+  id           text PRIMARY KEY,
+  account_id   text NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  client_id    text NOT NULL,
+  client_name  text NOT NULL,
+  scope        text NOT NULL,
+  tenant_id    text REFERENCES projects(tenant_id) ON DELETE CASCADE, -- NULL = all the account's boards
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz,
+  revoked_at   timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_grants_account ON oauth_grants (account_id);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash     text PRIMARY KEY,
+  grant_id       text NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  kind           text NOT NULL CHECK (kind IN ('code','access','refresh')),
+  redirect_uri   text,                    -- codes only
+  code_challenge text,                    -- codes only
+  expires_at     timestamptz NOT NULL,
+  used_at        timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_grant ON oauth_tokens (grant_id);
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_expires ON oauth_tokens (expires_at);
 `;
 
 /**
@@ -154,18 +188,16 @@ export async function ensureAuthSchema(clientOrPool) {
   const isPool = typeof clientOrPool.connect === 'function';
 
   // Zero-DDL fast path (SCP-194): the newest objects in this schema are
-  // tenant_aliases (SCP-184), projects.archived_at (SCP-192), and
-  // device_auth_grants (SCP-270) — when all
+  // oauth_tokens (SCP-356) and projects.importing (SCP-359) — when both
   // exist, every older CREATE has already run and we can skip the DDL batch
   // (even IF NOT EXISTS DDL takes catalog locks that churn under concurrent
   // boots). NOTE: when adding DDL here, point this probe at the newest object.
   try {
     const probe = (await clientOrPool.query(`
-      SELECT (to_regclass('public.tenant_aliases') IS NOT NULL)
-        AND (to_regclass('public.device_auth_grants') IS NOT NULL)
+      SELECT (to_regclass('public.oauth_tokens') IS NOT NULL)
         AND EXISTS (
         SELECT 1 FROM information_schema.columns
-         WHERE table_name='projects' AND column_name='archived_at'
+         WHERE table_name='projects' AND column_name='importing'
       ) AS ok`)).rows[0].ok;
     if (probe === true) return;
   } catch { /* fall through to the full DDL path */ }
@@ -182,6 +214,7 @@ export async function ensureAuthSchema(clientOrPool) {
           WHERE table_name='projects' AND column_name='archived_at'`
       )).rowCount > 0;
       if (!hasArchived) await db.query('ALTER TABLE projects ADD COLUMN archived_at text');
+      await db.query('ALTER TABLE projects ADD COLUMN IF NOT EXISTS importing boolean NOT NULL DEFAULT false');
       await db.query('COMMIT');
       return;
     } catch (err) {
@@ -200,6 +233,6 @@ export async function ensureAuthSchema(clientOrPool) {
 /** Drop every hosted-auth table (tests only). */
 export async function dropAuthSchema(clientOrPool) {
   await clientOrPool.query(`
-    DROP TABLE IF EXISTS tenant_aliases, invites, device_auth_grants, refresh_tokens, api_keys, memberships, projects, accounts CASCADE;
+    DROP TABLE IF EXISTS oauth_tokens, oauth_grants, oauth_clients, tenant_aliases, invites, device_auth_grants, refresh_tokens, api_keys, memberships, projects, accounts CASCADE;
   `);
 }

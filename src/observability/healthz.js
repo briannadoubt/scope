@@ -1,8 +1,8 @@
 /**
  * Health-check handler (SCP-155).
  *
- * Exposes a /healthz endpoint the platform (Fly/Render) and an external uptime
- * monitor poll. Two intents:
+ * Serves /readyz, which monitoring and deploys poll. (/healthz, in server.js, is
+ * plain liveness for the platform.) Two intents:
  *
  *   - Liveness  (always 200 if the process can answer): is the event loop alive?
  *   - Readiness (200 only if the canonical store is reachable): can we serve
@@ -19,13 +19,13 @@
  * the bearer token. The handler returns no tenant data, only a status shape.
  *
  * Response 200:  { status: "ok",   db: "ok" | "not-configured", uptimeSec, version }
- * Response 503:  { status: "fail", db: "unreachable", error, uptimeSec, version }
+ * Response 503:  { status: "fail", db: "unreachable", uptimeSec, version }
  */
 
 import { pgConfigured, getPool } from '../pg/pool.js';
 
 /**
- * Build the /healthz Express handler.
+ * Build the /readyz Express handler.
  *
  * @param {object} [opts]
  * @param {string} [opts.version]       - reported in the body (pass PKG.version).
@@ -47,8 +47,8 @@ export function healthzHandler({ version = 'unknown', log, dbTimeoutMs = 2000 } 
       await withTimeout(probeDb(), dbTimeoutMs);
       res.status(200).json({ status: 'ok', db: 'ok', ...base });
     } catch (err) {
-      log?.error('healthz: db unreachable', { err });
-      res.status(503).json({ status: 'fail', db: 'unreachable', error: err.message, ...base });
+      log?.error('readyz: db unreachable', { err });
+      res.status(503).json({ status: 'fail', db: 'unreachable', ...base });
     }
   };
 }

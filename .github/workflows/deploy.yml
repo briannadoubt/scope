@@ -19,6 +19,10 @@
 
 name: Deploy hub
 
+permissions:
+  contents: read
+  issues: write     # an alert if the deploy fails
+
 on:
   workflow_call:
   workflow_dispatch:
@@ -45,6 +49,22 @@ jobs:
       # --remote-only keeps the build off the runner; the image is built in Fly's
       # infra against fly.toml.
       - name: Deploy
-        run: flyctl deploy --remote-only --strategy immediate
+        # "rolling" waits for the health check, unlike "immediate".
+        run: flyctl deploy --remote-only --strategy rolling
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+      - name: Check the new version is serving boards
+        run: scripts/check-hub.sh https://scope-hub.fly.dev 12 "$(node -p "require('./package.json').version")"
+
+      - name: Alert
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            scripts/hub-alert.sh close "Hub deploy failed"
+          else
+            scripts/hub-alert.sh open "Hub deploy failed" "The hub may still be running the previous version. To roll back, see docs/deploy.md."
+          fi

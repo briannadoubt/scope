@@ -44,6 +44,16 @@ export async function existingEventIds(pool, tenantId, ids) {
 }
 
 /**
+ * Take the board's write lock until the transaction ends (SCP-355). Every write
+ * to a tenant's log goes through this, on every hub process, so a claim always
+ * sees the previous one. It also makes `seq` order match commit order, so a
+ * reader's cursor can never step past an event that has not committed yet.
+ */
+export async function lockTenant(client, tenantId) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 826349003))', [tenantId]);
+}
+
+/**
  * @param {import('pg').Pool} pool
  * @param {string} tenantId
  * @param {Array<object>} events - event envelopes to union onto the log
@@ -57,95 +67,102 @@ export async function uploadEvents(pool, tenantId, events) {
   // SCP-189: withTenant owns BEGIN/COMMIT and pins the RLS tenant context, so
   // the union + replay below stay one atomic, tenant-scoped transaction.
   return withTenant(pool, tenantId, async (client) => {
-    const accepted = [];
-    const duplicates = [];
-    for (const e of events) {
-      const r = await client.query(
-        `INSERT INTO events (tenant_id, event_id, ts, kind, body)
-         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id, event_id) DO NOTHING`,
-        [tenantId, e.id, e.ts, e.kind, e]
-      );
-      if (r.rowCount === 1) accepted.push(e);
-      else duplicates.push(e.id);
-    }
-
-    let renumbered = [];
-    if (accepted.length) {
-      // SCP-219 incremental fast path. The hot realtime loop pushes a handful of
-      // brand-new events that sort AFTER everything already applied; folding just
-      // those onto the cache is O(batch) instead of O(whole log). The full
-      // replay stays the always-correct fallback.
-      //
-      // Read the EXISTING log (everything except the just-accepted ids) to decide
-      // the tail-append invariant. We need the existing rows anyway for the full
-      // replay fallback, so this read isn't extra work on the slow path.
-      const acceptedIds = new Set(accepted.map((e) => e.id));
-      const allRaw = (
-        await client.query('SELECT body FROM events WHERE tenant_id=$1', [tenantId])
-      ).rows.map((row) => row.body);
-      const all = committedEvents(allRaw);
-      const existing = committedEvents(allRaw.filter((row) => !acceptedIds.has(row.id)));
-
-      // Transaction members may have arrived before their commit marker. When
-      // the marker lands, previously stored members become newly effective, so
-      // use a full replay. Legacy standalone tail-appends retain the fast path.
-      const hasTransactionData = accepted.some(
-        (event) => event.transactionId || event.kind === 'transaction.commit'
-      );
-
-      // SCP-219: only fast-path onto a POPULATED existing log. From an empty log
-      // the full replay is already cheap AND it wipes the tenant's cache rows
-      // first, which is the safe behavior if the cache ever sits out of sync with
-      // an empty log (incremental assumes the cache already reflects `existing`).
-      // Half 1 (ordering): every accepted event must sort strictly after the
-      // canonical max of the existing log.
-      let fastPath = !hasTransactionData && existing.length > 0 && isTailAppend(canonicalMax(existing), accepted);
-
-      if (fastPath) {
-        const siblingKeys = new Set(existing
-          .filter((event) => event.kind === 'ticket.set_field' && event.baseRevision)
-          .map((event) => `${event.baseRevision}\n${event.payload.ticketId}\n${event.payload.field}`));
-        if (accepted.some((event) => event.kind === 'ticket.set_field' && event.baseRevision
-          && siblingKeys.has(`${event.baseRevision}\n${event.payload.ticketId}\n${event.payload.field}`))) fastPath = false;
-      }
-
-      // Half 2 (collision): a new ticket.create whose claimed number duplicates
-      // one already assigned to an existing ticket forces SCP-110 renumbering of
-      // existing rows — NOT a clean append. Resolve the existing number set once.
-      if (fastPath) {
-        const existingNumbers = new Set();
-        for (const a of resolveDisplayNumbers(existing).assignments.values()) {
-          existingNumbers.add(a.number);
-        }
-        for (const e of accepted) {
-          if (e.kind === 'ticket.create' && existingNumbers.has(e.payload.number)) {
-            fastPath = false;
-            break;
-          }
-        }
-      }
-
-      if (fastPath) {
-        ({ renumbered } = await applyIncrementalWithinTx(client, tenantId, all, accepted));
-      } else {
-        // Fall back to the full tenant-log replay within this same transaction so
-        // renumbered ids + their FK/relation rewrites cascade correctly.
-        ({ renumbered } = await replayWithinTx(client, tenantId, all));
-      }
-    }
-
-    const agg = await client.query(
-      'SELECT max(seq) AS cursor, count(*)::int AS count FROM events WHERE tenant_id=$1',
-      [tenantId]
-    );
-    return {
-      accepted,
-      duplicates,
-      renumbered,
-      cursor: agg.rows[0].cursor != null ? String(agg.rows[0].cursor) : null,
-      count: agg.rows[0].count,
-    };
+    await lockTenant(client, tenantId);
+    return uploadWithinTx(client, tenantId, events);
   });
+}
+
+/** The body of uploadEvents, for a caller that already holds the tenant's lock. */
+export async function uploadWithinTx(client, tenantId, events) {
+  for (const e of events) validateEvent(e);
+  const accepted = [];
+  const duplicates = [];
+  for (const e of events) {
+    const r = await client.query(
+      `INSERT INTO events (tenant_id, event_id, ts, kind, body)
+       VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id, event_id) DO NOTHING`,
+      [tenantId, e.id, e.ts, e.kind, e]
+    );
+    if (r.rowCount === 1) accepted.push(e);
+    else duplicates.push(e.id);
+  }
+
+  let renumbered = [];
+  if (accepted.length) {
+    // SCP-219 incremental fast path. The hot realtime loop pushes a handful of
+    // brand-new events that sort AFTER everything already applied; folding just
+    // those onto the cache is O(batch) instead of O(whole log). The full
+    // replay stays the always-correct fallback.
+    //
+    // Read the EXISTING log (everything except the just-accepted ids) to decide
+    // the tail-append invariant. We need the existing rows anyway for the full
+    // replay fallback, so this read isn't extra work on the slow path.
+    const acceptedIds = new Set(accepted.map((e) => e.id));
+    const allRaw = (
+      await client.query('SELECT body FROM events WHERE tenant_id=$1', [tenantId])
+    ).rows.map((row) => row.body);
+    const all = committedEvents(allRaw);
+    const existing = committedEvents(allRaw.filter((row) => !acceptedIds.has(row.id)));
+
+    // Transaction members may have arrived before their commit marker. When
+    // the marker lands, previously stored members become newly effective, so
+    // use a full replay. Legacy standalone tail-appends retain the fast path.
+    const hasTransactionData = accepted.some(
+      (event) => event.transactionId || event.kind === 'transaction.commit'
+    );
+
+    // SCP-219: only fast-path onto a POPULATED existing log. From an empty log
+    // the full replay is already cheap AND it wipes the tenant's cache rows
+    // first, which is the safe behavior if the cache ever sits out of sync with
+    // an empty log (incremental assumes the cache already reflects `existing`).
+    // Half 1 (ordering): every accepted event must sort strictly after the
+    // canonical max of the existing log.
+    let fastPath = !hasTransactionData && existing.length > 0 && isTailAppend(canonicalMax(existing), accepted);
+
+    if (fastPath) {
+      const siblingKeys = new Set(existing
+        .filter((event) => event.kind === 'ticket.set_field' && event.baseRevision)
+        .map((event) => `${event.baseRevision}\n${event.payload.ticketId}\n${event.payload.field}`));
+      if (accepted.some((event) => event.kind === 'ticket.set_field' && event.baseRevision
+        && siblingKeys.has(`${event.baseRevision}\n${event.payload.ticketId}\n${event.payload.field}`))) fastPath = false;
+    }
+
+    // Half 2 (collision): a new ticket.create whose claimed number duplicates
+    // one already assigned to an existing ticket forces SCP-110 renumbering of
+    // existing rows — NOT a clean append. Resolve the existing number set once.
+    if (fastPath) {
+      const existingNumbers = new Set();
+      for (const a of resolveDisplayNumbers(existing).assignments.values()) {
+        existingNumbers.add(a.number);
+      }
+      for (const e of accepted) {
+        if (e.kind === 'ticket.create' && existingNumbers.has(e.payload.number)) {
+          fastPath = false;
+          break;
+        }
+      }
+    }
+
+    if (fastPath) {
+      ({ renumbered } = await applyIncrementalWithinTx(client, tenantId, all, accepted));
+    } else {
+      // Fall back to the full tenant-log replay within this same transaction so
+      // renumbered ids + their FK/relation rewrites cascade correctly.
+      ({ renumbered } = await replayWithinTx(client, tenantId, all));
+    }
+  }
+
+  const agg = await client.query(
+    'SELECT max(seq) AS cursor, count(*)::int AS count FROM events WHERE tenant_id=$1',
+    [tenantId]
+  );
+  return {
+    accepted,
+    duplicates,
+    renumbered,
+    cursor: agg.rows[0].cursor != null ? String(agg.rows[0].cursor) : null,
+    count: agg.rows[0].count,
+  };
 }
 
 /**
@@ -155,37 +172,40 @@ export async function uploadEvents(pool, tenantId, events) {
  *
  * @returns {Promise<{events: object[], cursor: string|null, count: number, more: boolean}>}
  */
-export async function pullEvents(pool, tenantId, { since = null, limit = 1000 } = {}) {
-  const cap = Math.min(Number(limit) || 1000, 1000);
+export async function pullEvents(pool, tenantId, options = {}) {
   // SCP-189: reads run inside the tenant's RLS context too — the database
   // refuses cross-tenant rows even if the WHERE below ever regressed.
-  return withTenant(pool, tenantId, async (client) => {
-    // Cursor is the server-assigned monotonic seq (SCP-226), NOT the event ULID:
-    // an event inserted later always has a higher seq than anything already
-    // returned, so a pull never skips a low-ULID event that arrived after the
-    // cursor passed it (the multi-writer convergence bug). A legacy/non-numeric
-    // cursor (an old ULID) falls back to a full pull, which self-heals it to seq.
-    const sinceSeq = since != null && /^\d+$/.test(String(since)) ? String(since) : null;
-    const rows = (
-      await client.query(
-        `SELECT seq, body FROM events
-         WHERE tenant_id=$1 AND ($2::bigint IS NULL OR seq > $2::bigint)
-         ORDER BY seq ASC LIMIT $3`,
-        [tenantId, sinceSeq, cap + 1] // fetch one extra to detect `more`
-      )
-    ).rows;
-    const more = rows.length > cap;
-    const page = more ? rows.slice(0, cap) : rows;
-    const total = (
-      await client.query('SELECT count(*)::int AS c FROM events WHERE tenant_id=$1', [tenantId])
-    ).rows[0].c;
-    return {
-      events: page.map((r) => r.body),
-      cursor: page.length ? String(page[page.length - 1].seq) : (sinceSeq ?? since),
-      count: total,
-      more,
-    };
-  });
+  return withTenant(pool, tenantId, (client) => pullWithinTx(client, tenantId, options));
+}
+
+/** The body of pullEvents, for a caller already inside a tenant transaction. */
+export async function pullWithinTx(client, tenantId, { since = null, limit = 1000 } = {}) {
+  const cap = Math.min(Number(limit) || 1000, 1000);
+  // Cursor is the server-assigned monotonic seq (SCP-226), NOT the event ULID:
+  // an event inserted later always has a higher seq than anything already
+  // returned, so a pull never skips a low-ULID event that arrived after the
+  // cursor passed it (the multi-writer convergence bug). A legacy/non-numeric
+  // cursor (an old ULID) falls back to a full pull, which self-heals it to seq.
+  const sinceSeq = since != null && /^\d+$/.test(String(since)) ? String(since) : null;
+  const rows = (
+    await client.query(
+      `SELECT seq, body FROM events
+       WHERE tenant_id=$1 AND ($2::bigint IS NULL OR seq > $2::bigint)
+       ORDER BY seq ASC LIMIT $3`,
+      [tenantId, sinceSeq, cap + 1] // fetch one extra to detect `more`
+    )
+  ).rows;
+  const more = rows.length > cap;
+  const page = more ? rows.slice(0, cap) : rows;
+  const total = (
+    await client.query('SELECT count(*)::int AS c FROM events WHERE tenant_id=$1', [tenantId])
+  ).rows[0].c;
+  return {
+    events: page.map((r) => r.body),
+    cursor: page.length ? String(page[page.length - 1].seq) : (sinceSeq ?? since),
+    count: total,
+    more,
+  };
 }
 
 /**

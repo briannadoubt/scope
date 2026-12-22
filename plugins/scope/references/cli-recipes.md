@@ -19,17 +19,17 @@ scope ticket create "Feature name" -t epic -p high
 scope ticket create "Implement first slice" -t story --parent SCP-123 -p high
 ```
 
-Prefer `scope batch --by codex` when creating several related records so the
+Prefer `scope batch --by AGENT_ID` when creating several related records so the
 plan appears atomically.
 
 ## Work
 
 ```bash
-scope --json claim SCP-124 --agent codex --ttl 20m --files src/parser.js,test/parser.test.js
+scope --json claim SCP-124 --agent AGENT_ID --ttl 20m --files src/parser.js,test/parser.test.js
 scope --json context SCP-124 --budget 3000
-scope --json discover SCP-124 fact "Found the existing parser boundary." --by codex
-scope --json lease renew <lease-id> --agent codex --ttl 20m
-scope --json complete SCP-124 --attempt <attempt-id> --agent codex \
+scope --json discover SCP-124 fact "Found the existing parser boundary." --by AGENT_ID
+scope --json lease renew <lease-id> --agent AGENT_ID --ttl 20m
+scope --json complete SCP-124 --attempt <attempt-id> --agent AGENT_ID \
   --verification '[{"command":"npm test","ok":true}]'
 ```
 
@@ -37,7 +37,7 @@ scope --json complete SCP-124 --attempt <attempt-id> --agent codex \
 
 ```bash
 scope link add SCP-124 blocked_by SCP-130
-scope discover SCP-124 blocker "SCP-130 API contract is not fixed." --by codex
+scope discover SCP-124 blocker "SCP-130 API contract is not fixed." --by AGENT_ID
 scope conflicts list SCP-124
 ```
 

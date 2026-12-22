@@ -4,6 +4,8 @@ import Foundation
 
 enum SSEEvent: Equatable {
     case connected
+    /// The stream dropped or couldn't open. Sent once until it connects again.
+    case disconnected
     /// The hub only promises a coarse change envelope over SSE. Treat ticket,
     /// sync, remote-pull, fs-watch, and comment events as a signal to refresh
     /// the canonical `/api/tickets` snapshot.
@@ -11,6 +13,8 @@ enum SSEEvent: Equatable {
     /// A cross-ticket relation was added or removed. Carries no payload; graph
     /// listeners re-fetch relations, while the board can ignore it.
     case relationsChanged
+    /// A board was added, removed, renamed, or changed its connection state.
+    case workspacesChanged
 }
 
 // MARK: - SSEFrameParser
@@ -42,9 +46,27 @@ enum SSEFrameParser {
             return nil
         case "relation.added", "relation.removed":
             return .relationsChanged
+        case "workspace.attached", "workspace.detached", "workspace.updated":
+            return .workspacesChanged
         default:
             return .ticketsChanged
         }
+    }
+}
+
+/// Splits the byte stream into frames at blank lines. `AsyncBytes.lines` can't be
+/// used for this because it leaves blank lines out.
+struct SSEFrameSplitter {
+    private var buffer: [UInt8] = []
+
+    mutating func append(_ byte: UInt8) -> String? {
+        if byte == UInt8(ascii: "\r") { return nil }
+        guard byte == UInt8(ascii: "\n"), buffer.last == byte else {
+            buffer.append(byte)
+            return nil
+        }
+        defer { buffer.removeAll(keepingCapacity: true) }
+        return String(decoding: buffer.dropLast(), as: UTF8.self)
     }
 }
 
@@ -73,6 +95,7 @@ final class EventStream {
     private var currentWorkspaceId: String?
     private var reconnectTask: Task<Void, Never>?
     private var stopped: Bool = false
+    private var reportedDrop: Bool = false
 
     // MARK: Init
 
@@ -115,24 +138,23 @@ final class EventStream {
 
         streamTask = Task { [weak self] in
             do {
-                let (bytes, _) = try await session.bytes(for: request)
+                let (bytes, response) = try await session.bytes(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw URLError(.badServerResponse)
+                }
                 await MainActor.run { self?.handleConnected() }
 
-                var frameLines: [String] = []
-                for try await line in bytes.lines {
+                var splitter = SSEFrameSplitter()
+                for try await byte in bytes {
                     if Task.isCancelled { return }
-                    if line.isEmpty {
-                        let frame = frameLines.joined(separator: "\n")
-                        frameLines.removeAll()
-                        await MainActor.run { self?.processFrame(frame) }
-                    } else {
-                        frameLines.append(line)
-                    }
+                    guard let frame = splitter.append(byte) else { continue }
+                    await MainActor.run { self?.processFrame(frame) }
                 }
             } catch {
                 // Reconnect below.
             }
 
+            if Task.isCancelled { return }
             await MainActor.run { self?.handleDisconnect() }
         }
     }
@@ -169,11 +191,16 @@ final class EventStream {
     fileprivate func handleDisconnect() {
         isConnected = false
         guard !stopped else { return }
+        if !reportedDrop {
+            reportedDrop = true
+            onEvent?(.disconnected)
+        }
         scheduleReconnect()
     }
 
     fileprivate func handleConnected() {
         isConnected = true
+        reportedDrop = false
         onEvent?(.connected)
     }
 

@@ -22,4 +22,7 @@
   `.scope/events/` only in explicit git-events mode.
 - Do not delete tickets to clean up; move them to `cancelled`.
 - Do not rekey a workspace unless the user explicitly asks.
-- Use `--by codex` or a more specific agent name for mutations.
+- Pass your agent name (`by` in tools, `--by` in the CLI) on every change.
+- Before the first change in a session, check `_scope.board` and `_scope.kind`. Ask
+  the user if it is not the board they mean.
+- Never move a board online or change who can see it unless the user asks.

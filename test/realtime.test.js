@@ -114,6 +114,34 @@ test('publish on one connection reaches a subscriber on another', { skip }, asyn
   await pubBus.close();
 });
 
+test('subscribers keep getting messages after the database drops the connection', { skip }, async () => {
+  const pool = getPool();
+  const topic = topicForTenant(`drop_${Date.now()}`);
+  let client;
+  const bus = makePgBus({ pool, connect: async () => {
+    client = new pg.Client({ connectionString: process.env.SCOPE_PG_URL });
+    await client.connect();
+    return client;
+  } });
+  const got = [];
+  let resumed = 0;
+  const offs = [
+    await bus.subscribe(topic, (p) => got.push(['a', p.n]), { onResume: () => { resumed += 1; } }),
+    await bus.subscribe(topic, (p) => got.push(['b', p.n])),
+  ];
+  await bus.publish(topic, { n: 1 });
+  await waitFor(() => got.length === 2);
+
+  await pool.query('SELECT pg_terminate_backend($1)', [client.processID]);
+  await waitFor(() => resumed === 1);
+  await bus.publish(topic, { n: 2 });
+  await waitFor(() => got.length === 4);
+  assert.deepEqual(got, [['a', 1], ['b', 1], ['a', 2], ['b', 2]]);
+
+  for (const off of offs) await off();
+  await bus.close();
+});
+
 test('a subscriber only gets its own topic, never another tenant\'s', { skip }, async () => {
   const pool = getPool();
   const tA = `fan_${Date.now()}_iso_a`;

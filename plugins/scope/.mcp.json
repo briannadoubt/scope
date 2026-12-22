@@ -1,13 +1,14 @@
 {
   "mcpServers": {
     "scope": {
-      "command": "node",
+      "command": "scope",
       "args": [
-        "./mcp/server.mjs",
-        "--stdio"
-      ],
-      "cwd": ".",
-      "tool_timeout_sec": 120
+        "mcp"
+      ]
+    },
+    "scope-online": {
+      "type": "http",
+      "url": "${SCOPE_HUB_URL:-https://scope-hub.fly.dev}/mcp"
     }
   }
 }

@@ -10,13 +10,15 @@
  * RemoteSyncAgent. Only the collaboration control plane is forwarded.
  */
 import express from 'express';
-import { resolveRemote, readCredential } from './remote-config.js';
+import { onlineBoard, resolveRemote, readCredential } from './remote-config.js';
 
 /**
- * The effective remote binding for a local scope dir, or null if not bound.
+ * The hub a local board syncs with, or null if there is none. A folder that uses
+ * an online board has no local board to sync, so it is null there too.
  * @returns {{ url: string, project: string, key: string }|null}
  */
 export function resolveBinding(scopeDir) {
+  if (onlineBoard(scopeDir)) return null;
   const { url, project } = resolveRemote(scopeDir);
   if (!url || !project) return null;
   const key = readCredential(url);
@@ -49,7 +51,7 @@ const COLLAB_PATHS = [
   /^\/api\/projects$/,
   /^\/api\/projects\/[^/]+\/(members|invites|presence|aliases)(\/.*)?$/,
   /^\/api\/invites\/accept$/,
-  /^\/auth\/keys(\/.*)?$/,
+  /^\/auth\/(keys|connections)(\/.*)?$/,
 ];
 
 export function isCollabPath(p) {
@@ -58,15 +60,15 @@ export function isCollabPath(p) {
 
 /**
  * Express router that forwards collab-path requests to the bound remote with the
- * API key. `getBinding()` is read per-request so connect/disconnect take effect
+ * API key. `getBinding(req)` is read per-request so connect/disconnect take effect
  * live. Non-collab paths fall through to the local handlers.
  *
- * @param {{ getBinding: () => ({url,project,key}|null), fetchImpl?: Function }} deps
+ * @param {{ getBinding: (req) => ({url,project,key}|null), fetchImpl?: Function }} deps
  */
 export function collabProxyRouter({ getBinding, fetchImpl = fetch }) {
   const r = express.Router();
   r.use(async (req, res, next) => {
-    const binding = getBinding();
+    const binding = getBinding(req);
     if (!binding || !isCollabPath(req.path)) return next();
     try {
       const init = { method: req.method, headers: { Authorization: `Bearer ${binding.key}` } };

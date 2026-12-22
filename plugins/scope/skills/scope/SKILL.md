@@ -1,6 +1,6 @@
 ---
 name: scope
-description: Plan, track, and report multi-step work using Scope. Use when the user wants Codex to manage project state, open tickets, progress, bugs, branches, PRs, or agent coordination.
+description: Plan, track, and report multi-step work using Scope. Use when the user wants the agent to manage project state, open tickets, progress, bugs, branches, PRs, or agent coordination.
 metadata:
   short-description: Use Scope kanban while coding
 ---
@@ -12,6 +12,23 @@ kanban with epics, stories, bugs, relations, comments, branches, PR links, a web
 UI, and realtime updates.
 
 Read `../../references/guardrails.md` before mutating tickets.
+
+## Tools or CLI
+
+Prefer the Scope MCP tools. They do everything the CLI does: `scope ticket create`
+is `scope_ticket_create`, and `--if-revision` is `ifRevision`. Commands below are
+written for the CLI, for hosts without the tools.
+
+- **`scope`** works on the board of the current project, whether that board is
+  local or online. Every result has `_scope`, which names the board and says which
+  kind it is. Use `scope_cli` for setup commands such as `init` and `doctor`.
+- **`scope-online`** reaches any online board from any folder. Call `scope_boards`
+  first, then pass `board`. Every change must name its board.
+
+A board is local or online, never both. A local board works offline and lives on
+this computer. An online board needs a connection; a failed save is reported and
+nothing is queued. If the hub cannot be reached, say so. Do not create a local
+board as a substitute.
 
 ## Machine Protocol
 
@@ -67,5 +84,5 @@ Use global `--request-id` when retrying mutations and `--if-revision` when a
 write depends on previously read state. Never unwrap JSON by guessing: success
 is in `data`; failures are in `error` with stable codes and retryability.
 
-Use `scope batch --by codex` for related multi-record changes. Include an
+Use `scope batch --by AGENT_ID` for related multi-record changes. Include an
 `assert` op or `--if-revision` when correctness depends on current values.

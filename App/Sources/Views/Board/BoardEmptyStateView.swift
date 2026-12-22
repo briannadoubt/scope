@@ -18,6 +18,7 @@ struct BoardEmptyStateView: View {
     /// Tapped when the user picks the "Add manually" CTA. The parent opens
     /// the `NewTicketView` sheet — keeping that state at the BoardView level
     /// avoids a second sheet binding here.
+    var canAdd: Bool = true
     let onAddManually: () -> Void
 
     @State private var didCopyPrompt: Bool = false
@@ -67,6 +68,7 @@ struct BoardEmptyStateView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
+                .disabled(!canAdd)
             }
             .frame(maxWidth: 320)
             .padding(.horizontal, 24)

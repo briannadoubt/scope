@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class AppStore {
     @ObservationIgnored private let connectionStore: RemoteConnectionProfileStoring
+    @ObservationIgnored private let cache: BoardCache
 
     var client: HubClient?
     var hubMeta: HubMeta?
@@ -17,6 +18,11 @@ final class AppStore {
             _selectedWorkspace = newValue
             client?.workspaceId = newValue?.id
             rememberSelectedWorkspace(newValue?.id)
+            // Never leave the previous board's tickets under the new board's name.
+            if !showSavedBoard() {
+                tickets = []
+                boardColumns = BoardColumn.defaults.filter { $0.kind != "cancelled" }
+            }
             Task { await loadTickets() }
         }
     }
@@ -38,15 +44,36 @@ final class AppStore {
     // picked a hub, and tests instantiate AppStore() without networking.
     let netMonitor = NetworkPathMonitor()
 
-    /// Live network reachability. Surfaced for the offline banner and
+    /// `false` after the hub, or an online board behind it, failed to answer.
+    /// The next successful load sets it back.
+    private var hubAnswers = true
+
+    /// When the board on screen was saved, if it is a saved copy and not live.
+    private(set) var savedCopyDate: Date?
+
+    /// Whether the board can be loaded. Surfaced for the offline banner and
     /// gates writes in the methods below so they fail fast instead of
     /// timing out on URLSession.
-    var isOnline: Bool { netMonitor.isOnline }
+    var isOnline: Bool { netMonitor.isOnline && hubAnswers }
+
+    /// Whether tickets can be changed. A saved copy and a viewer's board can't be.
+    var canEdit: Bool {
+        selectedWorkspace != nil && isOnline && savedCopyDate == nil && selectedWorkspace?.role != "viewer"
+    }
+
+    /// Whether a board is kept online, not on the computer running the hub.
+    func isOnlineBoard(_ workspace: Workspace) -> Bool {
+        hubMeta?.hosted == true || workspace.kind == "online"
+    }
 
     // MARK: - Connection
 
-    init(connectionStore: RemoteConnectionProfileStoring = RemoteConnectionProfileStore()) {
+    init(
+        connectionStore: RemoteConnectionProfileStoring = RemoteConnectionProfileStore(),
+        cache: BoardCache = BoardCache()
+    ) {
         self.connectionStore = connectionStore
+        self.cache = cache
     }
 
     func restoreSavedConnection(session: URLSession? = nil, startNetworkMonitor: Bool = true) async {
@@ -87,6 +114,8 @@ final class AppStore {
             session: session
         )
         client = hub
+        hubAnswers = true
+        savedCopyDate = nil
         workspaces = []
         _selectedWorkspace = nil
         tickets = []
@@ -99,6 +128,7 @@ final class AppStore {
             guard let self, online else { return }
             Task {
                 await self.loadHubMeta()
+                await self.loadWorkspaces()
                 await self.loadTickets()
             }
         }
@@ -124,6 +154,9 @@ final class AppStore {
     func disconnect(clearSavedConnection: Bool = true) {
         client = nil
         hubMeta = nil
+        hubAnswers = true
+        savedCopyDate = nil
+        cache.clear()
         workspaces = []
         _selectedWorkspace = nil
         tickets = []
@@ -140,10 +173,10 @@ final class AppStore {
     func loadHubMeta() async {
         guard let client else { return }
         do {
-            hubMeta = try await client.get("/api/meta")
+            hubMeta = try await loadAndSave("/api/meta", from: client)
         } catch {
-            hubMeta = nil
-            self.error = error.localizedDescription
+            hubMeta = saved("/api/meta", from: client)?.value
+            report(error)
         }
     }
 
@@ -154,20 +187,63 @@ final class AppStore {
         isLoading = true
         defer { isLoading = false }
         do {
-            let list: [Workspace] = try await client.get("/api/workspaces")
-            workspaces = list
-            if let preferredWorkspaceId,
-               let preferred = list.first(where: { $0.id == preferredWorkspaceId }) {
-                selectedWorkspace = preferred
-            } else if let current = selectedWorkspace,
-               let refreshed = list.first(where: { $0.id == current.id }) {
-                _selectedWorkspace = refreshed
-            } else if selectedWorkspace == nil, let first = list.first {
-                selectedWorkspace = first
-            }
+            show(try await loadAndSave("/api/workspaces", from: client), preferredWorkspaceId: preferredWorkspaceId)
         } catch {
-            self.error = error.localizedDescription
+            if workspaces.isEmpty, let list: [Workspace] = saved("/api/workspaces", from: client)?.value {
+                show(list, preferredWorkspaceId: preferredWorkspaceId)
+            }
+            report(error)
         }
+    }
+
+    private func show(_ list: [Workspace], preferredWorkspaceId: String?) {
+        workspaces = list
+        if let preferredWorkspaceId,
+           let preferred = list.first(where: { $0.id == preferredWorkspaceId }) {
+            selectedWorkspace = preferred
+        } else if let current = selectedWorkspace,
+           let refreshed = list.first(where: { $0.id == current.id }) {
+            _selectedWorkspace = refreshed
+        } else if selectedWorkspace == nil, let first = list.first {
+            selectedWorkspace = first
+        }
+    }
+
+    // MARK: - Saved copies
+
+    private func loadAndSave<T: Decodable>(_ path: String, from client: HubClient) async throws -> T {
+        let data = try await client.getData(path)
+        let value = try HubClient.decoder.decode(T.self, from: data)
+        cache.save(data, path, for: client.baseURL)
+        return value
+    }
+
+    private func saved<T: Decodable>(_ name: String, from client: HubClient) -> (value: T, savedAt: Date)? {
+        guard let copy = cache.load(name, for: client.baseURL),
+              let value = try? HubClient.decoder.decode(T.self, from: copy.data) else { return nil }
+        return (value, copy.savedAt)
+    }
+
+    private func boardCopyName(_ workspace: Workspace) -> String { "/api/board \(workspace.id)" }
+
+    /// Show the last loaded copy of the selected board, if there is one.
+    @discardableResult
+    private func showSavedBoard() -> Bool {
+        guard let client, let selectedWorkspace,
+              let copy: (value: BoardResponse, savedAt: Date) = saved(boardCopyName(selectedWorkspace), from: client)
+        else { return false }
+        boardColumns = copy.value.visibleColumns
+        tickets = copy.value.allTickets
+        savedCopyDate = copy.savedAt
+        return true
+    }
+
+    /// Being unreachable is a state with its own banner. Anything else is an error.
+    private func report(_ error: Error) {
+        let unreachable = (error as? URLError).map { $0.code != .cancelled && $0.code != .serverCertificateUntrusted }
+            ?? (error as? HubClientError)?.isBoardUnreachable ?? false
+        if unreachable { hubAnswers = false }
+        self.error = error.localizedDescription
     }
 
     private func rememberSelectedWorkspace(_ workspaceId: String?) {
@@ -181,16 +257,27 @@ final class AppStore {
     // MARK: - Tickets
 
     func loadTickets() async {
-        guard let client, selectedWorkspace != nil else { return }
+        guard let client, let workspace = selectedWorkspace else { return }
         isLoading = true
         defer { isLoading = false }
         do {
             // Workspace ID is injected automatically by HubClient.url(for:).
-            let board: BoardResponse = try await client.get("/api/board")
+            let data = try await client.getData("/api/board")
+            let board = try HubClient.decoder.decode(BoardResponse.self, from: data)
+            cache.save(data, boardCopyName(workspace), for: client.baseURL)
+            // The user may have moved to another board or hub while this loaded.
+            guard client === self.client, workspace.id == selectedWorkspace?.id else { return }
             boardColumns = board.visibleColumns
             tickets = board.allTickets
+            savedCopyDate = nil
+            hubAnswers = true
+            error = nil
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
         } catch {
-            self.error = error.localizedDescription
+            guard client === self.client, workspace.id == selectedWorkspace?.id else { return }
+            if savedCopyDate == nil { showSavedBoard() }
+            report(error)
         }
     }
 
@@ -204,6 +291,12 @@ final class AppStore {
         guard let client else { return [] }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
+        guard isOnline, savedCopyDate == nil else {
+            return tickets.filter { ticket in
+                [ticket.id, ticket.title, ticket.description ?? "", ticket.assignee ?? ""]
+                    .contains { $0.localizedCaseInsensitiveContains(q) }
+            }
+        }
         do {
             return try await client.get("/api/tickets/search", query: [URLQueryItem(name: "q", value: q)])
         } catch is CancellationError {
@@ -221,7 +314,7 @@ final class AppStore {
         // Fail-fast on offline so the user sees the real reason instead of
         // a long URLSession timeout. The SSE reconnect path will refresh us
         // when we're back online.
-        guard isOnline else { throw HubClientError.offline }
+        guard isOnline, savedCopyDate == nil else { throw HubClientError.offline }
         let bodyData = try update.jsonData()
         let updated: Ticket = try await client.patchRaw("/api/tickets/\(id)", bodyData: bodyData)
         if let idx = tickets.firstIndex(where: { $0.id == id }) {
@@ -233,7 +326,7 @@ final class AppStore {
         guard let client else {
             throw HubClientError.noData
         }
-        guard isOnline else { throw HubClientError.offline }
+        guard isOnline, savedCopyDate == nil else { throw HubClientError.offline }
         let ticket: Ticket = try await client.post("/api/tickets", body: create)
         tickets.append(ticket)
         return ticket
@@ -241,7 +334,7 @@ final class AppStore {
 
     func deleteTicket(_ id: String) async throws {
         guard let client else { return }
-        guard isOnline else { throw HubClientError.offline }
+        guard isOnline, savedCopyDate == nil else { throw HubClientError.offline }
         try await client.delete("/api/tickets/\(id)")
         tickets.removeAll { $0.id == id }
     }

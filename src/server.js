@@ -4,10 +4,10 @@ import { phaseReadiness, acquireResources, releaseResources } from './agent-reso
 import { ScopeCliError } from './protocol.js';
 import http from 'node:http';
 import https from 'node:https';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-import { networkInterfaces } from 'node:os';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { homedir, networkInterfaces } from 'node:os';
 import open from 'open';
 import chalk from 'chalk';
 import Bonjour from 'bonjour-service';
@@ -21,6 +21,7 @@ import { bus, wsContext, emitChange } from './events.js';
 import { readAllEvents, appendEvent, eventsDirForDb } from './event-store.js';
 import { replayInto } from './replay.js';
 import { setMeta } from './db.js';
+import { healthzHandler } from './observability/healthz.js';
 import { EVENT_FORMAT_VERSION, validateEvent } from './event-schema.js';
 import {
   getWorkspace,
@@ -107,12 +108,16 @@ import {
   listProjects, listProjectBoards, createProjectBoard, readBoard,
   renameProject, updateProjectBoard, archiveProject,
 } from './auth_hosted/tenant-board.js';
-import { ensureReplica, refreshReplica, flushReplica, closeAllReplicas, evictReplica } from './auth_hosted/tenant-replica.js';
+import { ensureReplica, refreshReplica, mutateReplica, closeAllReplicas, evictReplica } from './auth_hosted/tenant-replica.js';
 import { uploadEvents, pullEvents, existingEventIds } from './pg/store.js';
 import { serverError } from './http-errors.js';
 import { resolveBinding, probeRemote, collabProxyRouter } from './remote-client.js';
-import { DEFAULT_CLOUD_URL, readCredential, readRemoteConfig, writeRemoteConfig, writeCredential, clearRemoteConfig, clearCredential } from './remote-config.js';
-import { migrateEventsToLocal } from './workspace-storage.js';
+import { ARTIFACT_POLICY, forwardToHub } from './online-workspace.js';
+import { connectOnline } from './online-setup.js';
+import { callHubTool } from './mcp/hub-client.js';
+import { ensureScopeGitignore, openDb } from './db.js';
+import { DEFAULT_CLOUD_URL, onlineBoard, readCredential, readRemoteConfig, writeRemoteConfig, writeCredential, clearRemoteConfig, clearCredential } from './remote-config.js';
+import { ensureWorkspaceStorageConfig, migrateEventsToLocal } from './workspace-storage.js';
 import { openColumns, terminalColumns } from './columns.js';
 import { startRemoteSync } from './remote-sync.js';
 import { AGENT_PROTOCOL_FEATURES } from './capabilities.js';
@@ -120,6 +125,32 @@ import { PROTOCOL_VERSION } from './protocol.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8'));
+
+/**
+ * Run the rest of the middleware chain as one saved change (SCP-355). The route
+ * handler's JSON reply is captured and only sent once `save` resolves, so a
+ * client is never told a change worked when it was not stored. An error reply
+ * undoes anything the handler wrote.
+ */
+async function saveThenRespond(res, next, save) {
+  const sendJson = res.json;
+  let body;
+  let captured = false;
+  const rejected = new Error('request rejected');
+  res.json = (value) => { body = value; captured = true; return res; };
+  try {
+    await save(() => {
+      next();
+      if (!captured && !res.writableEnded) throw new Error('hosted mutation handlers must reply synchronously');
+      if (res.statusCode >= 400) throw rejected;
+    });
+  } catch (error) {
+    if (error !== rejected) throw error;
+  } finally {
+    res.json = sendJson;
+  }
+  if (captured) res.json(body);
+}
 
 /**
  * Start the local hub server.
@@ -200,7 +231,7 @@ export async function startServer({
   // so the local board mirrors the project in realtime. The primary workspace is
   // whatever scopeDir was passed, else the first one the manager holds (the serve
   // path attaches via the manager, not the scopeDir param).
-  const primaryWs = scopeDir ? mgr.attach(scopeDir) : [...mgr.workspaces.values()][0] || null;
+  let primaryWs = scopeDir ? mgr.attach(scopeDir) : [...mgr.workspaces.values()][0] || null;
   const primaryScopeDir = primaryWs?.scope_dir || null;
   let binding = (!cloud && primaryScopeDir) ? resolveBinding(primaryScopeDir) : null;
   let remoteProbe = { connected: false, role: null, projectName: null };
@@ -208,7 +239,7 @@ export async function startServer({
   let boundAgent = null;
   const refreshProbe = async () => { remoteProbe = await probeRemote(binding); lastProbeAt = Date.now(); };
   const startBoundSync = () => {
-    if (boundAgent || cloud || sync === false || !binding || !primaryWs) return;
+    if (boundAgent || cloud || sync === false || !binding || !primaryWs?.db) return;
     boundAgent = startRemoteSync(primaryWs.db, primaryScopeDir, {
       remote: binding.url, project: binding.project, token: binding.key,
       onStatus: (s) => { remoteProbe = { ...remoteProbe, connected: s.connected }; },
@@ -220,9 +251,18 @@ export async function startServer({
   const remoteLinkPointer = () => {
     if (cloud || !primaryScopeDir) return null;
     const c = readRemoteConfig(primaryScopeDir);
-    return c?.url && c?.project ? { url: c.url, project: c.project } : null;
+    return c?.url && c?.project && c.mode !== 'online' ? { url: c.url, project: c.project } : null;
   };
   if (binding) { refreshProbe().catch(() => {}); startBoundSync(); }
+  // `scope move` can reopen the primary board as the other kind while we run.
+  const followPrimary = (detail) => {
+    if (cloud || detail.type !== 'workspace.attached' || detail.workspace !== primaryWs?.id) return;
+    primaryWs = mgr.workspaces.get(primaryWs.id);
+    stopBoundSync();
+    binding = resolveBinding(primaryScopeDir);
+    startBoundSync();
+  };
+  bus.on('change', followPrimary);
 
   // Prime the in-memory CRL from disk and install SIGUSR1 so revokes done by
   // out-of-process CLI calls (`scope devices revoke`) get picked up live.
@@ -300,7 +340,11 @@ export async function startServer({
 
   // Unauthenticated liveness probe for the platform load balancer (SCP-155/161).
   // Mounted BEFORE auth so health checks need no credentials.
+  // It says only that this process answers: Fly takes the machine out of service
+  // when it fails, which would not help with a database problem.
   app.get('/healthz', (_req, res) => res.json({ status: 'ok' }));
+  // Whether boards can be served, database included. Monitoring and deploys use it.
+  app.get('/readyz', healthzHandler({ version: PKG.version }));
 
   // --- Auth gate -----------------------------------------------------------
   // Three layers, increasing capability:
@@ -350,6 +394,27 @@ export async function startServer({
     app.use(publicAuthRouter({ pool, appPath: '/app' }));
   }
   if (hostedAuth) {
+    const { makePgBus } = await import('./realtime/bus.js');
+    const { topicForTenant } = await import('./realtime/topics.js');
+    const pgBus = makePgBus({ pool });
+    hostedRuntime = { pgBus };
+    const announce = (tenantId, cursor) => {
+      pgBus.publish(topicForTenant(tenantId), { tenant: tenantId, cursor: cursor ?? null })
+        .catch(() => {}); // fan-out is best-effort; pull-refresh is the backstop
+    };
+    // App connections and the MCP endpoint (SCP-356). Before the credential gate,
+    // because they do their own sign-in and need to say how to get it.
+    const { oauthRouter } = await import('./auth_hosted/oauth.js');
+    const { hostedMcpRouter } = await import('./mcp/hosted.js');
+    app.use(oauthRouter({ pool }));
+    app.use(hostedMcpRouter({
+      pool,
+      version: PKG.version,
+      onSaved: (tenantId, cursor) => {
+        emitChange({ type: 'sync.applied', workspace: tenantId });
+        announce(tenantId, cursor);
+      },
+    }));
     // The credential gate: every request below needs a session JWT or API key.
     app.use(hostedAuthMiddleware({ pool }));
     // Authenticated API-key management (needs req.principal).
@@ -360,14 +425,10 @@ export async function startServer({
     //   client on THIS node hears about writes accepted by ANY node.
     // - rate limiter: per-principal/tenant token buckets on the whole API.
     // - connection tracker: per-tenant SSE ceiling.
-    const { makePgBus } = await import('./realtime/bus.js');
-    const { topicForTenant } = await import('./realtime/topics.js');
     const { checkEventQuota, recordEvents } = await import('./quota/quota.js');
     const { rateLimitMiddleware } = await import('./quota/ratelimit.js');
     const { createConnectionTracker } = await import('./quota/connections.js');
     const { getUsage } = await import('./quota/usage.js');
-    const pgBus = makePgBus({ pool });
-    hostedRuntime = { pgBus };
     const sseTracker = createConnectionTracker();
     // Presence registry (SCP-225): tenantId -> Map(accountId -> open-conn count).
     // In-process per node; fed by the /events SSE connect/close below.
@@ -381,10 +442,6 @@ export async function startServer({
       const n = (m.get(a) || 0) - 1;
       if (n > 0) m.set(a, n); else m.delete(a);
       if (m.size === 0) presence.delete(t);
-    };
-    const announce = (tenantId, cursor) => {
-      pgBus.publish(topicForTenant(tenantId), { tenant: tenantId, cursor: cursor ?? null })
-        .catch(() => {}); // fan-out is best-effort; pull-refresh is the backstop
     };
     app.use(rateLimitMiddleware({
       getPrincipal: (req) => req.principal?.accountId ?? null,
@@ -452,6 +509,9 @@ export async function startServer({
       } catch (e) { res.status(400).json({ error: e.message, ...(e instanceof ScopeCliError
           ? { code: e.code, retryable: e.retryable, details: e.details } : {}) }); }
     });
+    // Copying a whole local board in (SCP-359).
+    const { importRouter } = await import('./auth_hosted/import.js');
+    tApi.use(importRouter({ pool, ownerOf: ownerOf('tenantId') }));
     // Read the active board (>= viewer).
     tApi.get('/api/board', requireTenantRole(pool, 'viewer'), async (req, res) => {
       try { res.json(await readBoard(pool, req.tenantId)); }
@@ -569,9 +629,9 @@ export async function startServer({
     // Replica gate (SCP-186): every OTHER /api route — the entire existing REST
     // surface (tickets, relations, comments, history, search, board variants,
     // batch) — serves the caller's tenant via a local replica of the tenant's
-    // canonical PG event log. GET needs >=viewer, mutations >=member. The
-    // replica is refreshed (pull) before the handler and flushed (push) after a
-    // mutation responds; uploadEvents' idempotency makes crash-retries safe.
+    // canonical PG event log. GET needs >=viewer, mutations >=member. A read
+    // refreshes the replica first. A mutation runs inside mutateReplica, and its
+    // response is held back until the change has committed (SCP-355).
     app.use('/api', (req, res, next) => {
       if (req.path === '/meta') return next(); // tenant-free: served generically
       const min = req.method === 'GET' ? 'viewer' : 'member';
@@ -589,23 +649,18 @@ export async function startServer({
             }
           }
           const rep = await ensureReplica(pool, req.tenantId);
-          await refreshReplica(pool, rep);
           req.tenantReplica = { id: req.tenantId, scope_dir: rep.scopeDir, db: rep.db, label: 'project' };
-          if (req.method !== 'GET') {
-            res.on('finish', () => {
-              flushReplica(pool, rep)
-                .then((r) => {
-                  if (r.pushed) {
-                    recordEvents(pool, req.tenantId, r.pushed).catch(() => {});
-                    announce(req.tenantId, rep.cursor); // other nodes' viewers
-                  }
-                })
-                .catch((e) => {
-                  if (!quiet) process.stderr.write(`[hub] tenant flush failed (${req.tenantId}): ${e.message}\n`);
-                });
-            });
+          if (req.method === 'GET') {
+            await refreshReplica(pool, rep);
+            return next();
           }
-          next();
+          await saveThenRespond(res, next, async (handler) => {
+            const result = await mutateReplica(pool, rep, handler);
+            if (result.saved) {
+              recordEvents(pool, req.tenantId, result.saved).catch(() => {});
+              announce(req.tenantId, result.cursor); // other nodes' viewers
+            }
+          });
         } catch (e) {
           serverError(res, e);
         }
@@ -630,7 +685,7 @@ export async function startServer({
       try {
         off = await pgBus.subscribe(topicForTenant(req.tenantId), (payload) => {
           emitChange({ type: 'sync.applied', workspace: payload?.tenant || req.tenantId });
-        });
+        }, { onResume: () => emitChange({ type: 'sync.applied', workspace: req.tenantId }) });
       } catch { /* single-node still works via the in-process bus */ }
       // Presence (SCP-225): track who's connected to this board (this node) and
       // nudge viewers to refresh the roster on join/leave.
@@ -689,7 +744,16 @@ export async function startServer({
     // ticket data stays local + synced. Non-collab paths fall through. Read live
     // (getBinding) so connect/disconnect take effect without a restart.
     if (!cloud) {
-      app.use(collabProxyRouter({ getBinding: () => binding }));
+      app.use(collabProxyRouter({
+        getBinding: (req) => {
+          const selected = mgr.get(req.get('x-scope-workspace') || req.query.workspace);
+          if (!selected?.online) return binding;
+          const own = selected.binding();
+          // Sharing changes can alter our own role or the board's name.
+          if (req.method !== 'GET') req.res.on('finish', () => selected.refresh());
+          return own.key ? own : null;
+        },
+      }));
 
       // Bind / unbind this board to a hosted project from the UI (SCP-236).
       // Loopback-only — same-machine control, like /api/pair/begin.
@@ -711,12 +775,48 @@ export async function startServer({
           res.json(await r.json());
         } catch { res.status(502).json({ error: 'the hub is unreachable', code: 'REMOTE_DOWN' }); }
       });
+      // Add a board from the web UI (SCP-360): one kept in a folder on this
+      // computer, or a folder that uses an online board.
+      app.post('/api/boards', loopbackOnly, async (req, res) => {
+        const { folder, kind = 'local', url = DEFAULT_CLOUD_URL, project, name, key } = req.body || {};
+        const root = typeof folder === 'string' ? folder.trim().replace(/^~(?=\/|$)/, homedir()) : '';
+        if (!isAbsolute(root) || !existsSync(root)) return res.status(400).json({ error: 'Enter the full path of an existing folder.' });
+        const dir = basename(root) === '.scope' ? root : join(root, '.scope');
+        try {
+          if (kind === 'online') {
+            if (!project && !name) return res.status(400).json({ error: 'Choose an online board, or name a new one.' });
+            await connectOnline({ scopeDir: dir, url: String(url).replace(/\/+$/, ''), project, create: project ? null : { name, key } });
+          } else if (!existsSync(dir)) {
+            mkdirSync(dir, { recursive: true });
+            ensureWorkspaceStorageConfig(dir, { mode: 'local' });
+            ensureScopeGitignore(dir);
+            const db = openDb(dir);
+            try { if (name || key) updateWorkspace(db, { ...(name ? { name } : {}), ...(key ? { key: String(key).toUpperCase() } : {}) }); }
+            finally { db.close(); }
+          }
+          const w = mgr.attach(dir);
+          res.status(201).json({ id: w.id, scope_dir: w.scope_dir, label: w.label, kind: w.online ? 'online' : 'local' });
+        } catch (e) { res.status(400).json({ error: e.message, code: e.code }); }
+      });
+      app.get('/api/boards/online', loopbackOnly, async (_req, res) => {
+        const url = (process.env.SCOPE_REMOTE || DEFAULT_CLOUD_URL).replace(/\/+$/, '');
+        try { res.json({ url, boards: (await callHubTool({ url }, 'scope_boards')).data }); }
+        catch (e) { res.status(e.code === 'UNAUTHORIZED' ? 401 : 502).json({ error: e.message, code: e.code }); }
+      });
+      app.post('/api/workspaces/:id/reconnect', async (req, res) => {
+        const w = mgr.get(req.params.id);
+        if (!w?.online) return res.status(404).json({ error: 'not an online board' });
+        w.reconnect();
+        await w.refresh();
+        res.json({ status: w.online.status });
+      });
       app.post('/api/remote/connect', loopbackOnly, async (req, res) => {
         let { url, project, key, createName, gitignoreEvents } = req.body || {};
         url = String(url || DEFAULT_CLOUD_URL).replace(/\/$/, '');
         key = key || readCredential(url);
         if (!key) return res.status(401).json({ error: 'sign in first with scope auth login or scope connect', code: 'AUTH_REQUIRED' });
         if (!primaryScopeDir) return res.status(400).json({ error: 'no local workspace to bind' });
+        if (onlineBoard(primaryScopeDir)) return res.status(409).json({ error: 'this folder already uses an online board', code: 'ONLINE_BOARD' });
         try {
           // Born from a local repo (SCP-241): create a NEW project on the hub and
           // bind this workspace to it (the sync agent then pushes the board up).
@@ -745,6 +845,7 @@ export async function startServer({
         } catch (e) { serverError(res, e); }
       });
       app.post('/api/remote/disconnect', loopbackOnly, (req, res) => {
+        if (primaryScopeDir && onlineBoard(primaryScopeDir)) return res.status(409).json({ error: 'this folder uses an online board; run `scope move local` to change that', code: 'ONLINE_BOARD' });
         stopBoundSync();
         if (binding) clearCredential(binding.url);
         if (primaryScopeDir) clearRemoteConfig(primaryScopeDir);
@@ -771,12 +872,14 @@ export async function startServer({
 
   /**
    * Wrap a handler so emits inside it get tagged with the workspace id.
-   * Also resolves the workspace and passes it as the third argument.
+   * Also resolves the workspace and passes it as the third argument. A request
+   * for an online board goes to its hub instead of the handler.
    */
   function ws(handler) {
     return (req, res, next) => {
       const w = resolveWs(req, res);
       if (!w) return;
+      if (w.online) { forwardToHub(w, req, res).catch(next); return; }
       wsContext.run(w.id, () => {
         try { handler(req, res, w, next); }
         catch (e) { res.status(400).json({ error: e.message, ...(e instanceof ScopeCliError
@@ -839,12 +942,17 @@ export async function startServer({
   function enrichedWorkspaces() {
     return mgr.list().map((w) => {
       const ws = mgr.get(w.id);
+      if (ws?.online) {
+        const { key, name, ...online } = ws.online;
+        return { id: w.id, scope_dir: w.scope_dir, label: w.label, kind: 'online', key, name, description: '', overview: '', role: online.role, online };
+      }
       let row = null;
       try { row = ws ? getWorkspace(ws.db) : null; } catch { row = null; }
       return {
         id: w.id,
         scope_dir: w.scope_dir,
         label: w.label,
+        kind: 'local',
         key: row?.key ?? null,
         name: row?.name ?? null,
         description: row?.description ?? '',
@@ -914,6 +1022,13 @@ export async function startServer({
   app.patch('/api/workspaces/:id', (req, res) => {
     const w = mgr.get(req.params.id);
     if (!w) return res.status(404).json({ error: 'unknown workspace' });
+    if (w.online) {
+      const { columns, ...fields } = cleanBody(req.body);
+      if (columns) return forwardToHub(w, req, res, { path: `/api/projects/${encodeURIComponent(w.online.project)}`, body: { columns } });
+      return callHubTool(w.online, 'scope_workspace_set', { ...fields, board: w.online.project }, { write: true })
+        .then(({ data }) => res.json({ id: w.id, scope_dir: w.scope_dir, label: w.label, ...data }))
+        .catch((e) => res.status(e.code === 'UNAUTHORIZED' ? 401 : 400).json({ error: e.message, code: e.code }));
+    }
     try {
       wsContext.run(w.id, () => {
         const { by, model } = actorCtx(req);
@@ -1358,13 +1473,7 @@ export async function startServer({
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
-      "img-src data: blob:; font-src data:; connect-src 'none'; media-src data: blob:; " +
-      "object-src 'none'; frame-src 'none'; child-src 'none'; form-action 'none'; " +
-      "base-uri 'none'; frame-ancestors 'self'"
-    );
+    res.setHeader('Content-Security-Policy', ARTIFACT_POLICY);
     res.send(artifact.content);
   }));
 
@@ -1681,6 +1790,7 @@ export async function startServer({
     try { bonjour?.unpublishAll(() => bonjour.destroy()); } catch {}
     try { lanServer?.close(); } catch {}
     try { lanServer?.closeAllConnections?.(); } catch {}
+    bus.off('change', followPrimary);
     try { stopBoundSync(); } catch {} // SCP-232: stop the remote-mirror agent
     if (hostedAuth) {
       try { closeAllReplicas(); } catch {}
