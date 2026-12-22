@@ -2,14 +2,16 @@ import SwiftUI
 
 // MARK: - BoardView
 
-struct BoardView: View {
+struct BoardView<Picker: View>: View {
 
     @Environment(AppStore.self) private var store
 
     @State private var eventStream: EventStream?
     @State private var showNewTicketSheet: Bool = false
     @Binding var selectedTicket: Ticket?
-    @Environment(\.horizontalSizeClass) private var width
+    /// Whether the window is wide. The board's own part of it may not be.
+    let isWide: Bool
+    @ViewBuilder let picker: Picker
     @State private var moveError: String?
 
     // MARK: Search
@@ -26,7 +28,7 @@ struct BoardView: View {
     private var navigationTitle: String {
         guard let ws = workspace else { return "Board" }
         // In a wide window the board picker beside the title shows the key.
-        if width != .regular, let key = ws.key, !key.isEmpty {
+        if !isWide, let key = ws.key, !key.isEmpty {
             return "\(key) · \(ws.displayName)"
         }
         return ws.displayName
@@ -72,11 +74,13 @@ struct BoardView: View {
         #endif
         .task(id: searchText) { await runSearch() }
         .toolbar {
-            ToolbarItem(placement: .newTicket(isWide: width == .regular)) {
+            BoardToolbarItems(isWide: isWide) {
                 Button("New", systemImage: "plus") {
                     showNewTicketSheet = true
                 }
                 .disabled(!store.canEdit)
+            } picker: {
+                picker
             }
         }
         .sheet(isPresented: $showNewTicketSheet) {
@@ -133,7 +137,8 @@ struct BoardView: View {
                     ColumnView(
                         column: column,
                         tickets: tickets(in: column.status),
-                        columns: store.boardColumns
+                        columns: store.boardColumns,
+                        selectedId: selectedTicket?.id
                     ) { ticket in
                         selectedTicket = ticket
                     } onMove: { id, status in
@@ -144,7 +149,10 @@ struct BoardView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
+        #if !os(macOS)
+        // On the Mac this would draw columns under the sidebar.
         .scrollClipDisabled()
+        #endif
         .alert("Couldn't Move the Ticket", isPresented: .init(
             get: { moveError != nil },
             set: { if !$0 { moveError = nil } }
@@ -197,7 +205,7 @@ struct BoardView: View {
     }
 
     /// Server default page size for search; mirrored here to flag truncation.
-    private static let searchPageSize = 50
+    private static var searchPageSize: Int { 50 }
 
     /// Debounced search. `.task(id: searchText)` cancels and restarts this on
     /// every keystroke, so the sleep below throttles requests to the hub while
@@ -260,30 +268,53 @@ private extension SearchFieldPlacement {
     }
 }
 
-private extension ToolbarItemPlacement {
-    static func newTicket(isWide: Bool) -> ToolbarItemPlacement {
-        #if os(iOS)
-        if #available(iOS 27, *), isWide { return .topBarPinnedTrailing }
-        #endif
-        return .trailingBar
-    }
-}
-
-/// The board picker. iPad's tab bar leaves little room beside it, so there the
-/// picker is pinned to the end of the bar, where it can't be hidden in a menu.
-struct BoardPickerItem<Label: View>: ToolbarContent {
-    var isWide = false
-    @ViewBuilder let label: Label
+/// The New button and the board picker. iPad's tab bar and an open inspector
+/// leave little room, so in a wide window both are pinned to the end of the
+/// bar, where they can't be hidden in a menu.
+private struct BoardToolbarItems<New: View, Picker: View>: ToolbarContent {
+    let isWide: Bool
+    @ViewBuilder let new: New
+    @ViewBuilder let picker: Picker
 
     var body: some ToolbarContent {
         #if os(iOS)
         if #available(iOS 27, *), isWide {
-            ToolbarItem(placement: .topBarPinnedTrailing) { label }
+            // One item, because the bar keeps only the first pinned one.
+            ToolbarItem(placement: .topBarPinnedTrailing) {
+                HStack(spacing: 12) {
+                    new.labelStyle(.iconOnly)
+                    picker
+                }
+            }
         } else {
-            ToolbarItem(placement: .leadingBar) { label }
+            separate
         }
         #else
-        ToolbarItem(placement: .leadingBar) { label }
+        separate
+        #endif
+    }
+
+    @ToolbarContentBuilder
+    private var separate: some ToolbarContent {
+        ToolbarItem(placement: .leadingBar) { picker }
+        ToolbarItem(placement: .trailingBar) { new }
+    }
+}
+
+/// The board picker alone, for the other tabs.
+struct BoardPickerItem<Picker: View>: ToolbarContent {
+    let isWide: Bool
+    @ViewBuilder let picker: Picker
+
+    var body: some ToolbarContent {
+        #if os(iOS)
+        if #available(iOS 27, *), isWide {
+            ToolbarItem(placement: .topBarPinnedTrailing) { picker }
+        } else {
+            ToolbarItem(placement: .leadingBar) { picker }
+        }
+        #else
+        ToolbarItem(placement: .leadingBar) { picker }
         #endif
     }
 }
@@ -325,8 +356,9 @@ struct BoardScreen<Leading: View>: View {
     @Environment(AppStore.self) private var store
     @Environment(\.horizontalSizeClass) private var width
     @State private var selectedTicket: Ticket?
+    @State private var showsInspector = false
 
-    private var showsBeside: Bool {
+    private var isWide: Bool {
         #if os(tvOS)
         false
         #else
@@ -334,41 +366,72 @@ struct BoardScreen<Leading: View>: View {
         #endif
     }
 
+    /// The card to highlight. Setting it opens the inspector, also for the
+    /// ticket that was open last.
+    private var selection: Binding<Ticket?> {
+        Binding(
+            get: { showsInspector ? selectedTicket : nil },
+            set: {
+                selectedTicket = $0
+                showsInspector = $0 != nil
+            }
+        )
+    }
+
     var body: some View {
-        SideBySide(showsSecondary: showsBeside && selectedTicket != nil) {
+        SideBySide(isPresented: $showsInspector) {
             NavigationStack {
-                BoardView(selectedTicket: $selectedTicket)
+                BoardView(selectedTicket: selection, isWide: isWide) { leading }
                     .toolbar {
-                        BoardPickerItem(isWide: width == .regular) { leading }
+                        #if !os(tvOS)
+                        if isWide, !showsInspector {
+                            ToolbarItem(placement: .trailingBar) {
+                                Button("Show Inspector", systemImage: "sidebar.trailing") {
+                                    showsInspector = true
+                                }
+                            }
+                        }
+                        #endif
                     }
             }
-        } secondary: {
-            if let ticket = selectedTicket { detail(ticket) }
+        } inspector: {
+            NavigationStack {
+                if let ticket = selectedTicket {
+                    // A new ticket starts with its own unsaved edits, not the last one's.
+                    TicketDetailView(ticket: ticket, isInspector: isWide) { showsInspector = false }
+                        .id(ticket.id)
+                } else {
+                    noSelection
+                }
+            }
         }
-        #if os(tvOS)
-        .fullScreenCover(item: $selectedTicket) { detail($0) }
-        #else
-        .sheet(item: Binding(
-            get: { showsBeside ? nil : selectedTicket },
-            set: { selectedTicket = $0 }
-        )) { detail($0) }
-        #endif
-        .onChange(of: store.selectedWorkspace?.id) { selectedTicket = nil }
+        .onChange(of: isWide) {
+            // An inspector with nothing in it would become an empty sheet.
+            if !isWide, selectedTicket == nil { showsInspector = false }
+        }
+        .onChange(of: store.selectedWorkspace?.id) { selection.wrappedValue = nil }
         #if DEBUG
         // Launch hook: open a ticket without a tap (see `ScopeApp`).
         .onChange(of: store.tickets) { old, new in
             guard old.isEmpty, let id = ProcessInfo.processInfo.environment["UITEST_TICKET"] else { return }
-            selectedTicket = new.first { $0.id == id }
+            selection.wrappedValue = new.first { $0.id == id }
         }
         #endif
     }
 
-    private func detail(_ ticket: Ticket) -> some View {
-        NavigationStack {
-            TicketDetailView(ticket: ticket) { selectedTicket = nil }
+    private var noSelection: some View {
+        ContentUnavailableView(
+            "No Ticket Selected",
+            systemImage: "rectangle.trailinghalf.inset.filled",
+            description: Text("Select a ticket to see its details.")
+        )
+        #if !os(tvOS)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Hide Inspector", systemImage: "sidebar.trailing") { showsInspector = false }
+            }
         }
-        // A new ticket starts with its own unsaved edits, not the last one's.
-        .id(ticket.id)
+        #endif
     }
 }
 

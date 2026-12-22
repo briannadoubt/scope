@@ -42,23 +42,23 @@ struct BoardEmptyStateView: View {
 
             VStack(spacing: 10) {
                 if Device.canCopy {
-                Button {
-                    copyAgentPrompt()
-                } label: {
-                    Label(
-                        didCopyPrompt ? "Prompt copied" : "Plan with your agent",
-                        systemImage: didCopyPrompt ? "checkmark" : "sparkles"
-                    )
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .animation(.easeInOut(duration: 0.18), value: didCopyPrompt)
-                #if os(iOS)
-                .sensoryFeedback(.success, trigger: didCopyPrompt) { _, new in new }
-                #endif
+                    Button {
+                        copyAgentPrompt()
+                    } label: {
+                        Label(
+                            didCopyPrompt ? "Prompt copied" : "Plan with your agent",
+                            systemImage: didCopyPrompt ? "checkmark" : "sparkles"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .animation(.easeInOut(duration: 0.18), value: didCopyPrompt)
+                    #if os(iOS)
+                    .sensoryFeedback(.success, trigger: didCopyPrompt) { _, new in new }
+                    #endif
                 }
 
                 Button {

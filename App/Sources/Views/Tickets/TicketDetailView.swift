@@ -22,8 +22,12 @@ struct TicketDetailView: View {
     /// Closes the ticket when it isn't in something `dismiss` can close.
     private let onClose: (() -> Void)?
 
-    init(ticket: Ticket, onClose: (() -> Void)? = nil) {
+    /// Beside the board, where closing hides the panel.
+    private let isInspector: Bool
+
+    init(ticket: Ticket, isInspector: Bool = false, onClose: (() -> Void)? = nil) {
         original = ticket
+        self.isInspector = isInspector
         self.onClose = onClose
     }
 
@@ -116,7 +120,7 @@ struct TicketDetailView: View {
                 if isEditing {
                     TextField("Ticket title", text: $draftTitle)
                 } else {
-                    Text(ticket.title)
+                    Text(ticket.title).remoteReadable()
                 }
             }
 
@@ -156,10 +160,11 @@ struct TicketDetailView: View {
                     TextField("Username or email", text: $draftAssignee)
                         .exactInput()
                 } else if let assignee = ticket.assignee, !assignee.isEmpty {
-                    Text(assignee)
+                    Text(assignee).remoteReadable()
                 } else {
                     Text("Unassigned")
                         .foregroundStyle(.secondary)
+                        .remoteReadable()
                 }
             }
 
@@ -175,6 +180,7 @@ struct TicketDetailView: View {
                 } else {
                     Text("No description")
                         .foregroundStyle(.secondary)
+                        .remoteReadable()
                 }
             }
 
@@ -238,9 +244,15 @@ struct TicketDetailView: View {
                     .disabled(isSaving)
             }
         } else {
+            #if !os(tvOS) // The remote's Back button closes the ticket.
             ToolbarItem(placement: .cancellationAction) {
-                Button("Close", systemImage: "xmark", action: close)
+                Button(
+                    isInspector ? "Hide Inspector" : "Close",
+                    systemImage: isInspector ? "sidebar.trailing" : "xmark",
+                    action: close
+                )
             }
+            #endif
             ToolbarItem(placement: .trailingBar) {
                 Button("Edit") { beginEditing() }
                     .disabled(!store.canEdit)
@@ -275,6 +287,7 @@ struct TicketDetailView: View {
             Spacer()
             Text(value)
         }
+        .remoteReadable()
     }
 
     private func statusLabel(_ status: TicketStatus) -> String {

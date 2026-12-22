@@ -5,7 +5,7 @@ import WebKit
 
 /// Renders a single Mermaid diagram inside a `WKWebView`, with the same
 /// pinned `mermaid@11` build the web UI uses (jsdelivr CDN, strict security,
-/// dark theme).
+/// light or dark to match the device).
 ///
 /// The view auto-sizes vertically to its rendered content: a small JS shim
 /// inside the page measures the SVG's bounding box after `mermaid.render`
@@ -39,7 +39,7 @@ struct MermaidView: View {
         }
         #else
         // Apple TV and Apple Watch have no web view to draw the diagram in.
-        FallbackCodeBlock(source: source, note: "mermaid")
+        FallbackCodeBlock(source: source, note: "mermaid").remoteReadable()
         #endif
     }
 }
@@ -110,6 +110,15 @@ private struct MermaidWebView: PlatformViewRepresentable {
 
     // MARK: HTML template
 
+    /// A Mac web view can't be made see-through, so its page is filled in.
+    private static let pageBackground: String = {
+        #if os(macOS)
+        "light-dark(#f2f2f2, #282828)"
+        #else
+        "transparent"
+        #endif
+    }()
+
     private func html(for src: String) -> String {
         // JSON-encode the diagram source to dodge quoting/newline pitfalls —
         // mermaid grammars include both `"` and `\n` happily.
@@ -125,8 +134,9 @@ private struct MermaidWebView: PlatformViewRepresentable {
         <html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <style>
-          html, body { margin: 0; padding: 0; background: transparent; }
-          body { font-family: -apple-system, system-ui, sans-serif; color: #eee; }
+          :root { color-scheme: light dark; }
+          html, body { margin: 0; padding: 0; background: \(Self.pageBackground); }
+          body { font-family: -apple-system, system-ui, sans-serif; }
           #d { padding: 8px; }
           #d svg { max-width: 100%; height: auto; display: block; }
           #fallback { padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -146,7 +156,7 @@ private struct MermaidWebView: PlatformViewRepresentable {
             try {
               const mod = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
               const mermaid = mod.default;
-              mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' });
+              mermaid.initialize({ startOnLoad: false, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default', securityLevel: 'strict' });
               const { svg } = await mermaid.render('mmd', src);
               document.getElementById('d').innerHTML = svg;
               // SVG layout is sync once injected, but give Safari a tick.

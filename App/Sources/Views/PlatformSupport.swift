@@ -104,6 +104,17 @@ extension View {
         #endif
     }
 
+    /// Text the Apple TV remote can move to. A TV screen scrolls only by moving
+    /// the focus, so text nobody can focus on can't be scrolled to.
+    @ViewBuilder
+    func remoteReadable() -> some View {
+        #if os(tvOS)
+        modifier(RemoteReadable())
+        #else
+        self
+        #endif
+    }
+
     @ViewBuilder
     func groupedForm() -> some View {
         #if os(tvOS) || os(watchOS)
@@ -113,6 +124,24 @@ extension View {
         #endif
     }
 }
+
+#if os(tvOS)
+private struct RemoteReadable: ViewModifier {
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(.white.opacity(isFocused ? 0.18 : 0))
+                    .padding(-10)
+            }
+            .focusable()
+            .focused($isFocused)
+    }
+}
+#endif
 
 enum ExactInput {
     case text, address, digits

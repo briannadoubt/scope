@@ -43,7 +43,7 @@ struct MarkdownView: View {
                 failurePolicy: .returnPartiallyParsedIfPossible
             )
         ) {
-            ForEach(MarkdownBlock.blocks(in: attributed)) { MarkdownBlockView(block: $0) }
+            ForEach(MarkdownBlock.blocks(in: attributed)) { MarkdownBlockView(block: $0).remoteReadable() }
         } else {
             Text(md)
                 .selectableText()

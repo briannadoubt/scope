@@ -3,6 +3,7 @@ import SwiftUI
 struct CardView: View {
 
     let ticket: Ticket
+    var isSelected = false
     let onTap: () -> Void
 
     var body: some View {
@@ -11,7 +12,11 @@ struct CardView: View {
         Button(action: onTap) { face }
             .buttonStyle(.card)
         #else
-        face.onTapGesture { onTap() }
+        face
+            .onTapGesture { onTap() }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { onTap() }
         #endif
     }
 
@@ -30,6 +35,12 @@ struct CardView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(.tint, lineWidth: 2)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

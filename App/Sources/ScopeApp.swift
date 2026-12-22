@@ -20,7 +20,16 @@ struct ScopeApp: App {
                         await store.restoreSavedConnection()
                     }
                 }
+                #if os(macOS)
+                .frame(minWidth: 720, minHeight: 440)
+                #endif
         }
+        #if os(macOS) || os(iOS)
+        .commands { InspectorCommands() }
+        #endif
+        #if os(macOS) || os(visionOS)
+        .defaultSize(width: 1280, height: 800)
+        #endif
     }
 
     /// DEBUG-only launch hook so headless tooling (e.g. xcodebuildmcp's

@@ -5,6 +5,7 @@ struct ColumnView: View {
     let column: BoardColumn
     let tickets: [Ticket]
     let columns: [BoardColumn]
+    var selectedId: Ticket.ID?
     let onTap: (Ticket) -> Void
     let onMove: (Ticket.ID, TicketStatus) -> Void
 
@@ -12,9 +13,18 @@ struct ColumnView: View {
 
     private static let columnWidth: CGFloat = {
         #if os(tvOS)
-        400
+        420
         #else
         300
+        #endif
+    }()
+
+    /// The selected card grows on Apple TV and needs room to do it.
+    private static let cardMargin: CGFloat = {
+        #if os(tvOS)
+        22
+        #else
+        10
         #endif
     }()
 
@@ -51,7 +61,7 @@ struct ColumnView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 8) {
                     ForEach(tickets) { ticket in
-                        MovableCard(ticket: ticket, columns: columns) {
+                        MovableCard(ticket: ticket, columns: columns, isSelected: ticket.id == selectedId) {
                             onTap(ticket)
                         } onMove: { status in
                             onMove(ticket.id, status)
@@ -66,7 +76,7 @@ struct ColumnView: View {
                             .padding(.top, 24)
                     }
                 }
-                .padding(10)
+                .padding(Self.cardMargin)
             }
         }
         .frame(width: Self.columnWidth)
