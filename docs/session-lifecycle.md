@@ -60,6 +60,12 @@ session directories. A runner started automatically by a lifecycle hook exits
 after the last private session binding is removed and clears its heartbeat, so a
 later session can start a fresh runner immediately.
 
+The runner refreshes timestamps in the local SQLite cache. Automatic renewals
+preserve busy and away status and leave the event log and workspace revision
+unchanged. Replaying the log can discard these timestamps. The next poll
+refreshes any overdue presence for a still-bound session. Explicit registration,
+heartbeat commands and session end remain durable events.
+
 Provider executables are resolved from an explicit `SCOPE_CODEX_BIN` or
 `SCOPE_CLAUDE_BIN` override, the bridge daemon's `PATH`, and standard
 user-local locations such as `~/.local/bin`. This keeps wake-up delivery working
