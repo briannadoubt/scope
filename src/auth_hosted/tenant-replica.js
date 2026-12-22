@@ -80,7 +80,7 @@ async function catchUp(rep, pull) {
   for (;;) {
     const page = await pull({ since: rep.cursor || null });
     for (const event of page.events) {
-      appendEvent(eventsDir(rep.scopeDir), event);
+      appendEvent(eventsDir(rep.scopeDir), event, { durable: false });
       if (!rep.pushed.has(event.id)) appended += 1;
       rep.pushed.add(event.id);
     }
@@ -93,8 +93,9 @@ async function catchUp(rep, pull) {
 /**
  * Get (or build) the local replica workspace for a tenant. First touch pulls
  * the full PG log and materializes the SQLite cache; later touches reuse it.
+ * Files left damaged by a crash are thrown away and fetched again.
  */
-export async function ensureReplica(pool, tenantId) {
+export async function ensureReplica(pool, tenantId, { rebuilt = false } = {}) {
   let rep = replicas.get(tenantId);
   if (rep) return rep;
 
@@ -106,14 +107,23 @@ export async function ensureReplica(pool, tenantId) {
   // whether an event is saved is decided by id, never by comparing to the cursor.
   rep = { tenantId, scopeDir, db, cursor: '', pushed: new Set(), lock: Promise.resolve() };
   replicas.set(tenantId, rep);
+  let pulling = false;
   try {
     await withLock(rep, async () => {
-      await catchUp(rep, (options) => pullEvents(pool, tenantId, options));
+      await catchUp(rep, async (options) => {
+        pulling = true;
+        const page = await pullEvents(pool, tenantId, options);
+        pulling = false;
+        return page;
+      });
       discardUnsaved(rep);
       syncFromLog(db, scopeDir);
     });
   } catch (error) {
-    evictReplica(tenantId); // never serve a half-loaded board; the next request retries
+    // Never serve a half-loaded board. If Postgres failed, the files are fine and
+    // the next request retries. Otherwise the files are at fault.
+    evictReplica(tenantId, { removeFiles: !pulling });
+    if (!pulling && !rebuilt) return ensureReplica(pool, tenantId, { rebuilt: true });
     throw error;
   }
   return rep;

@@ -13,10 +13,11 @@ const REPLY_TIMEOUT_MS = 60_000;
 
 /**
  * Call one hub tool. Returns { data, scope }, with lists unwrapped again.
- * Writes always carry a request id, so a reply lost on the network can be
- * retried without applying the change twice.
+ * Writes to a board always carry a request id, so a reply lost on the network can
+ * be retried without applying the change twice. Account changes, such as creating
+ * a board, have no request id: pass `once` and a lost reply is reported instead.
  */
-export async function callHubTool({ url, token = readCredential(url) }, name, args = {}, { write = false } = {}) {
+export async function callHubTool({ url, token = readCredential(url) }, name, args = {}, { write = false, once = false } = {}) {
   const base = String(url).replace(/\/+$/, '');
   if (!token) {
     throw new ScopeCliError(`Not signed in to ${base}. Run: scope auth login --remote ${base}`, { code: 'UNAUTHORIZED' });
@@ -35,11 +36,11 @@ export async function callHubTool({ url, token = readCredential(url) }, name, ar
   });
   let res;
   try {
-    res = await send().catch(send);
+    res = await (once ? send() : send().catch(send));
   } catch (error) {
     throw new ScopeCliError(
-      `Could not reach the online board at ${base}: ${error.cause?.message ?? error.message}. Nothing was changed on this computer.`,
-      { code: 'HUB_UNREACHABLE', retryable: true, details: write ? { requestId: input.requestId } : null },
+      `Could not reach the online board at ${base}: ${error.cause?.message ?? error.message}. ${once ? 'Check whether it was done before trying again.' : 'Nothing was changed on this computer.'}`,
+      { code: 'HUB_UNREACHABLE', retryable: !once, details: write ? { requestId: input.requestId } : null },
     );
   }
   const reply = await res.json().catch(() => null);

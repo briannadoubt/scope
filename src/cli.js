@@ -43,7 +43,9 @@ import {
 } from './protocol.js';
 import { buildCapabilities } from './capabilities.js';
 import { gitChangedFiles, gitExecutionContext } from './git-context.js';
-import { openWorkspaceDb } from './workspace-open.js';
+import { assertLocalBoard, openWorkspaceDb } from './workspace-open.js';
+import { inputFromCommand, callOnlineOperation, operationForCommand } from './online-board.js';
+import { connectOnline, moveLocal, moveOnline } from './online-setup.js';
 import { syncWithRemote } from './sync-client.js';
 import { startRemoteSync } from './remote-sync.js';
 import {
@@ -67,6 +69,7 @@ import {
   writeRemoteConfig,
   resolveRemote,
   remoteConfigPath,
+  onlineBoard,
   readCredential,
   writeCredential,
   clearCredential,
@@ -421,6 +424,118 @@ function detectTargets(_tool, projectDir) {
   };
 }
 
+/* ---------------- online boards (SCP-360) ---------------- */
+
+/** Thrown to skip a command's own action once the hub has carried it out. */
+class CommandDone extends Error {}
+
+function twoWaySyncNotice() {
+  process.stderr.write(chalk.yellow('! Keeping one board both here and online is deprecated.') + chalk.gray(
+    ' Use `scope move online` to keep it online, or carry on locally.\n'));
+}
+
+const onlineSummary = (board) => chalk.green('✓') + ` This folder now uses the online board ${chalk.bold(board.key)}: ${board.name}\n`
+  + chalk.gray(`  ${board.url} (${board.project})\n  Commands here need a connection. Nothing is stored on this computer.`);
+
+function moveSummary(result) {
+  const size = `${result.tickets} tickets, ${result.events} events, ${(result.bytes / 1048576).toFixed(1)} MB`;
+  if (result.dryRun) return `Would move ${chalk.bold(result.key)} (${size}) ${result.to === 'online' ? `to ${result.url}` : 'to this computer'}.\n${chalk.gray('  Nothing was changed.')}`;
+  return chalk.green('✓') + ` Moved ${chalk.bold(result.key)} (${size}) ${result.to === 'online' ? `to ${result.url}` : 'to this computer'}, and checked every event.`
+    + (result.backup ? `\n${chalk.gray(`  backup: ${result.backup}`)}` : '')
+    + (result.to === 'local' ? `\n${chalk.gray('  The online board still exists, but this folder no longer uses it.')}` : '');
+}
+
+/** Carry out a board command on the hub and print it like a local one. */
+async function runOnline(board, operation, cmd) {
+  const opts = cmd.optsWithGlobals();
+  if (opts.requestId && !opts.json) fail('--request-id requires --json', { code: 'INVALID_ARGUMENT' });
+  const call = (op, args) => callOnlineOperation(board, op, args);
+  const expected = cmd.opts().project ?? (operation.name === 'epic_list' ? cmd.processedArgs[0] : undefined);
+  if (expected) {
+    const { scope } = await call(operationForCommand('capabilities'), {});
+    if (scope.board.toUpperCase() !== String(expected).toUpperCase()) fail(`Workspace key is ${scope.board}, got ${expected}.`);
+  }
+  const input = await inputFromCommand(operation, cmd, {
+    readStdin,
+    edit: async (name, { ids }) => {
+      const current = name === 'overview' ? (await call(operationForCommand('workspace show'), {})).data
+        : ids ? (await call(operationForCommand('ticket show'), { id: ids[0] })).data : {};
+      return editorPrompt(current[name] ?? '');
+    },
+  });
+  if (operation.write) {
+    const model = actingModel(cmd);
+    if (opts.requestId) input.requestId = opts.requestId;
+    if (opts.ifRevision) input.ifRevision = opts.ifRevision;
+    // The hub records the signed-in account as the author and `by` as who acted for it.
+    if (model) Object.assign(input, { model, ...(operation.props.by ? { by: model } : {}) });
+  }
+  const command = commandPath(cmd);
+  if ((command === 'watch' || command === 'message listen') && !cmd.opts().once) return followOnline(call, operation, input, command);
+
+  const { data, scope } = await call(operation, input);
+  if (opts.ifRevision && !operation.write && scope.revision !== opts.ifRevision) {
+    fail('workspace revision is stale', { code: 'STALE_REVISION', retryable: true, details: { expected: opts.ifRevision, actual: scope.revision } });
+  }
+  if (command === 'watch') {
+    for (const event of data) printLine(event, { command, cursor: event.id });
+    return;
+  }
+  if (!opts.json) {
+    process.stdout.write(formatOnline(operation, data, scope) + '\n');
+    return;
+  }
+  const { board: key, name, id, revision } = scope;
+  process.stdout.write(JSON.stringify(successEnvelope(data, {
+    command, revision, board: { key, name, id, url: board.url, kind: 'online' },
+    ...(opts.requestId ? { requestId: opts.requestId, replayed: !!scope.replayed } : {}),
+  }), null, 2) + '\n');
+}
+
+const printLine = (item, meta) => process.stdout.write(JSON.stringify(successEnvelope(item, meta)) + '\n');
+
+/** `watch` and `message listen`: print what is there, then keep asking for more. */
+async function followOnline(call, operation, input, command) {
+  const seen = new Set();
+  let since = input.since;
+  for (let first = true; ; first = false) {
+    let items;
+    try {
+      ({ data: items } = await call(operation, { ...input, ...(command === 'watch' ? { since, limit: 1000 } : { limit: 1000 }) }));
+    } catch (error) {
+      if (first || !error.retryable) throw error;
+      items = []; // the connection dropped; ask again from the same place
+    }
+    for (const item of items) {
+      const cursor = item.id ?? item.messageId;
+      if (seen.has(cursor)) continue;
+      if (command === 'watch') since = cursor;
+      else seen.add(cursor);
+      printLine(item, { command, cursor, ...(command === 'watch' ? {} : { delivery: 'at-least-once' }) });
+    }
+    if (items.length < 1000 || command !== 'watch') await new Promise((done) => setTimeout(done, 2000));
+  }
+}
+
+const TICKET_COLUMNS = [
+  { key: 'id', header: 'ID' }, { key: 'type', header: 'TYPE' }, { key: 'title', header: 'TITLE', width: 50 },
+  { key: 'status', header: 'STATUS' }, { key: 'priority', header: 'PRI' }, { key: 'parent', header: 'EPIC' },
+];
+
+function formatOnline(operation, data, scope) {
+  const where = chalk.gray(`${scope.name} (online)`);
+  if (operation.name === 'board') return `${where}\n${boardView(data)}`;
+  if (operation.name === 'workspace_show') return `${where}\n${projectDetail({ ...data, id: scope.id }, data)}`;
+  if (operation.name === 'ticket_show') return ticketDetail(data, data);
+  if (Array.isArray(data) && !data.length) return chalk.gray('Nothing found.');
+  if (Array.isArray(data) && data[0].title && data[0].status) return table(data.map(ticketRow), TICKET_COLUMNS);
+  if (operation.write) {
+    const subject = data?.id && data?.title ? `${chalk.bold(data.id)}: ${data.title}` : JSON.stringify(data);
+    return `${chalk.green('✓')} ${operation.name.replaceAll('_', ' ')} ${subject}`;
+  }
+  return JSON.stringify(data, null, 2);
+}
+
 /* ---------------- program ---------------- */
 
 export function buildProgram() {
@@ -439,10 +554,16 @@ export function buildProgram() {
       'acting model for agent-driven changes; history shows "<model> on behalf of <--by>" (or set SCOPE_MODEL)'
     );
 
-  program.hook('preAction', (_root, actionCommand) => {
+  program.hook('preAction', async (_root, actionCommand) => {
     const global = actionCommand.optsWithGlobals();
     const scopeDir = findScopeDir();
     const command = commandPath(actionCommand);
+    const operation = operationForCommand(command);
+    const online = operation && scopeDir ? onlineBoard(scopeDir) : null;
+    if (online) {
+      await runOnline(online, operation, actionCommand);
+      throw new CommandDone();
+    }
     if (global.requestId) {
       if (!global.json) throw new ScopeCliError('--request-id requires --json', { code: 'INVALID_ARGUMENT' });
       const envelope = findAppliedRequest(scopeDir, global.requestId, command);
@@ -484,9 +605,23 @@ export function buildProgram() {
     .option('--name <name>', 'workspace name')
     .option('--description <text>', 'short description')
     .option('--git-events', 'store the event log in .scope/events for git-carried boards', false)
+    .option('--online', 'create the board online instead of on this computer', false)
+    .option('--remote <url>', 'hub for an online board (defaults to Scope Cloud)')
     .action(async (opts, cmd) => {
       const dir = defaultScopeDir();
       const isJson = cmd.optsWithGlobals().json;
+      if (existsSync(dir)) assertLocalBoard(dir);
+      if (!opts.online && !existsSync(dir) && !isJson && process.stdin.isTTY) {
+        const where = (await stdinPrompt('Keep this board on this computer, or online? [local/online, default local]: ')).trim().toLowerCase();
+        opts.online = where === 'online' || where === 'o';
+      }
+      if (opts.online) {
+        if (opts.gitEvents) fail('--online and --git-events cannot be used together: an online board keeps nothing in the repo.', { code: 'INVALID_ARGUMENT' });
+        const url = remoteBase(opts.remote || process.env.SCOPE_REMOTE || DEFAULT_CLOUD_URL);
+        const board = await connectOnline({ scopeDir: dir, url, create: { name: opts.name || basename(dirname(dir)), key: opts.key, description: opts.description } });
+        out(cmd, board, onlineSummary);
+        return;
+      }
       if (existsSync(dir) && !opts.force) {
         out(cmd, { scope_dir: dir, existing: true }, () => chalk.yellow(`${SCOPE_DIR_NAME}/ already exists at ${dir}`));
         return;
@@ -569,6 +704,7 @@ export function buildProgram() {
     .action((opts, cmd) => {
       const scopeDir = findScopeDir();
       if (!scopeDir) fail(`No ${SCOPE_DIR_NAME}/ directory found.`);
+      assertLocalBoard(scopeDir);
       const dir = eventsDir(scopeDir);
       const eventStore = inspectEventStore(dir);
       const report = {
@@ -1952,6 +2088,7 @@ export function buildProgram() {
     .option('--watch', 'stay running and continuously mirror the remote in realtime (SCP-222) instead of a one-shot sync')
     .action(async (opts, cmd) => {
       const { db, scopeDir } = openOrDie();
+      twoWaySyncNotice();
       // SCP-193: flags > env > committed .scope/remote.json. The legacy
       // --remote-workspace selector wins over --project; on a hosted hub the
       // project (tenant) id IS the remote workspace id, so either spelling
@@ -2042,7 +2179,19 @@ export function buildProgram() {
     .option('--new [name]', 'create a new hosted project from this workspace')
     .option('--token <token>', 'API key / session (or use `scope auth login`)')
     .option('--no-sync', 'write the binding without running the initial sync')
+    .option('--online', 'use an online board in this folder: nothing is stored on this computer', false)
+    .option('--key <key>', 'with --online --new: ticket prefix for the new board')
     .action(async (opts, cmd) => {
+      if (opts.online) {
+        const dir = findScopeDir() || defaultScopeDir();
+        const url = remoteBase(opts.remote || process.env.SCOPE_REMOTE || readRemoteConfig(findScopeDir())?.url || DEFAULT_CLOUD_URL);
+        const create = opts.new === undefined ? null
+          : { name: typeof opts.new === 'string' ? opts.new : basename(dirname(dir)), key: opts.key };
+        const board = await connectOnline({ scopeDir: dir, url, token: opts.token, project: opts.project, create });
+        out(cmd, board, onlineSummary);
+        return;
+      }
+      twoWaySyncNotice();
       const { db, scopeDir } = openOrDie();
       const ws = getWorkspace(db);
       const remoteUrl = remoteBase(opts.remote || process.env.SCOPE_REMOTE || readRemoteConfig(scopeDir)?.url || DEFAULT_CLOUD_URL);
@@ -2088,6 +2237,33 @@ export function buildProgram() {
       } catch (e) {
         fail(e.message);
       }
+    });
+
+  /* ---------- move: change where a board lives (SCP-359) ---------- */
+
+  const move = program.command('move').description('Move this board between this computer and online.');
+
+  move.command('online')
+    .description('Copy this local board to a new online board, check the copy, then use it in this folder. Keeps a backup.')
+    .option('--remote <url>', 'hub base URL (defaults to Scope Cloud)')
+    .option('--name <name>', 'name for the online board (defaults to the current name)')
+    .option('--token <token>', 'API key (or use `scope auth login`)')
+    .option('--dry-run', 'report what would be moved and change nothing', false)
+    .action(async (opts, cmd) => {
+      const { db, scopeDir } = openOrDie();
+      const url = remoteBase(opts.remote || process.env.SCOPE_REMOTE || readRemoteConfig(scopeDir)?.url || DEFAULT_CLOUD_URL);
+      const result = await moveOnline({ db, scopeDir, url, token: opts.token, name: opts.name, dryRun: opts.dryRun });
+      out(cmd, result, moveSummary);
+    });
+
+  move.command('local')
+    .description('Copy this online board to this computer, check the copy, then use it in this folder. The online board is kept.')
+    .option('--token <token>', 'API key (or use `scope auth login`)')
+    .option('--dry-run', 'report what would be moved and change nothing', false)
+    .action(async (opts, cmd) => {
+      const scopeDir = findScopeDir();
+      if (!scopeDir) fail(`No ${SCOPE_DIR_NAME}/ directory found.`);
+      out(cmd, await moveLocal({ scopeDir, token: opts.token, dryRun: opts.dryRun }), moveSummary);
     });
 
   /* ---------- events: storage mode and migration ---------- */
@@ -2213,13 +2389,15 @@ export function buildProgram() {
     .option('--url <url>', 'remote hub base URL, e.g. https://scope-hub.fly.dev')
     .option('--project <tenantId>', 'target project (tenant) id, e.g. tnt_…')
     .action((opts, cmd) => {
-      const { scopeDir } = openOrDie();
+      const scopeDir = findScopeDir();
+      if (!scopeDir) fail(`No ${SCOPE_DIR_NAME}/ directory found.`);
       if (!opts.url && !opts.project) fail('Nothing to set — pass --url and/or --project.');
       try {
         const existing = readRemoteConfig(scopeDir) || {};
         const cfg = writeRemoteConfig(scopeDir, {
           url: opts.url || existing.url,
           project: opts.project || existing.project,
+          mode: existing.mode,
         });
         out(cmd, { ...cfg, path: remoteConfigPath(scopeDir) }, (c) =>
           chalk.green('✓') + ` Remote configured — ${c.path}\n` +
@@ -2234,7 +2412,8 @@ export function buildProgram() {
     .command('show')
     .description('Show the resolved remote target and where each value comes from (flag/env/file/none).')
     .action((opts, cmd) => {
-      const { scopeDir } = openOrDie();
+      const scopeDir = findScopeDir();
+      if (!scopeDir) fail(`No ${SCOPE_DIR_NAME}/ directory found.`);
       try {
         const r = resolveRemote(scopeDir);
         const storage = storageStatus(scopeDir);
@@ -3102,7 +3281,11 @@ export function buildProgram() {
     .option('--gossip-key <pem>', 'client key for peer mTLS ($SCOPE_GOSSIP_KEY)')
     .option('--gossip-ca <pem>', "peer hub's CA cert ($SCOPE_GOSSIP_CA)")
     .action(async (opts) => {
-      const { db, scopeDir } = openOrDie();
+      const scopeDir = findScopeDir();
+      if (!scopeDir) fail(`No ${SCOPE_DIR_NAME}/ directory found. Run \`scope init\` in your project root first.`, { code: 'WORKSPACE_NOT_FOUND' });
+      const online = onlineBoard(scopeDir);
+      if (online && opts.gossip) assertLocalBoard(scopeDir);
+      const db = online ? null : openWorkspaceDb(scopeDir).db;
       const preferredPort = Number.parseInt(opts.port, 10);
 
       const ensureOpts = {
@@ -3259,6 +3442,7 @@ export function run(argv) {
   });
   program.parseAsync(argv).catch((e) => {
     setMutationContext(null);
+    if (e instanceof CommandDone) return;
     if (e instanceof ReceiptReplay) {
       const envelope = {
         ...e.envelope,

@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS projects (
   name        text NOT NULL,
   created_by  text NOT NULL REFERENCES accounts(id),
   created_at  text NOT NULL,
-  archived_at text                       -- non-null => archived (soft delete, SCP-192)
+  archived_at text,                      -- non-null => archived (soft delete, SCP-192)
+  importing   boolean NOT NULL DEFAULT false -- a local board is being copied in; hidden until it is complete (SCP-359)
 );
 
 -- account × project membership with a role -----------------------------------
@@ -187,7 +188,7 @@ export async function ensureAuthSchema(clientOrPool) {
   const isPool = typeof clientOrPool.connect === 'function';
 
   // Zero-DDL fast path (SCP-194): the newest objects in this schema are
-  // oauth_tokens (SCP-356) and projects.archived_at (SCP-192) — when both
+  // oauth_tokens (SCP-356) and projects.importing (SCP-359) — when both
   // exist, every older CREATE has already run and we can skip the DDL batch
   // (even IF NOT EXISTS DDL takes catalog locks that churn under concurrent
   // boots). NOTE: when adding DDL here, point this probe at the newest object.
@@ -196,7 +197,7 @@ export async function ensureAuthSchema(clientOrPool) {
       SELECT (to_regclass('public.oauth_tokens') IS NOT NULL)
         AND EXISTS (
         SELECT 1 FROM information_schema.columns
-         WHERE table_name='projects' AND column_name='archived_at'
+         WHERE table_name='projects' AND column_name='importing'
       ) AS ok`)).rows[0].ok;
     if (probe === true) return;
   } catch { /* fall through to the full DDL path */ }
@@ -213,6 +214,7 @@ export async function ensureAuthSchema(clientOrPool) {
           WHERE table_name='projects' AND column_name='archived_at'`
       )).rowCount > 0;
       if (!hasArchived) await db.query('ALTER TABLE projects ADD COLUMN archived_at text');
+      await db.query('ALTER TABLE projects ADD COLUMN IF NOT EXISTS importing boolean NOT NULL DEFAULT false');
       await db.query('COMMIT');
       return;
     } catch (err) {

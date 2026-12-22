@@ -119,6 +119,15 @@ export const withEventMutation = (db, operation) => atomicMutation(db, operation
 export const emitDomainEvent = (db, kind, payload, actor, model = null) => emit(db, kind, payload, actor, model);
 export const emitDomainChange = (change) => emitChange(change);
 
+/**
+ * Rows are written before their event exists, so stamp them with the event's own
+ * time afterwards. A cache rebuilt from the log must match the live one exactly.
+ */
+function stampTicket(db, id, evt, { created = false } = {}) {
+  db.prepare(`UPDATE tickets SET ${created ? 'created_at = ?, ' : ''}updated_at = ? WHERE id = ?`)
+    .run(...(created ? [evt.ts] : []), evt.ts, id);
+}
+
 /** Look up a ticket's stable ULID identity by its KEY-N id. */
 function uidFor(db, id) {
   return db.prepare('SELECT uid FROM tickets WHERE id = ?').get(id)?.uid ?? null;
@@ -392,8 +401,7 @@ export function createTicket(
     now,
     now
   );
-  const created = getTicket(db, id);
-  emit(
+  const evt = emit(
     db,
     'ticket.create',
     {
@@ -414,6 +422,8 @@ export function createTicket(
     actor,
     model
   );
+  stampTicket(db, id, evt, { created: true });
+  const created = getTicket(db, id);
   emitChange({
     type: 'ticket.created',
     id,
@@ -640,11 +650,12 @@ export function updateTicket(db, id, fields, who = null, model = null) {
         continue;
       }
       const v = k === 'labels' ? JSON.stringify(fields[k] ?? []) : fields[k];
-      updates.push(`${k} = ?`);
-      values.push(v);
       const oldRaw = k === 'labels' ? JSON.stringify(ticket[k] ?? []) : ticket[k];
       const historyId = recordHistory(db, ticket.id, k, oldRaw, v, who, model);
+      // An edit that changes nothing has no event, so it must not touch the row.
       if (historyId != null) {
+        updates.push(`${k} = ?`);
+        values.push(v);
         fieldChanges.push({ field: k, old: oldRaw, new: v, historyId });
         // Event value is the natural JSON type: array for labels, the parent's
         // ULID (not KEY-N) for parent_id, the raw value otherwise.
@@ -652,22 +663,20 @@ export function updateTicket(db, id, fields, who = null, model = null) {
         if (k === 'labels') value = fields[k] ?? [];
         else if (k === 'parent_id') value = fields.parent_id ? uidFor(db, fields.parent_id) : null;
         else value = fields[k];
-        setFieldEvents.push({ field: COLUMN_TO_FIELD[k], value });
+        setFieldEvents.push({ field: COLUMN_TO_FIELD[k], value, historyId });
       }
     }
   }
   if (!updates.length) return ticket;
-  updates.push('updated_at = ?');
-  values.push(nowIso());
   values.push(ticket.id);
   db.prepare(`UPDATE tickets SET ${updates.join(', ')} WHERE id = ?`).run(...values);
   for (const e of setFieldEvents) {
-    emit(db, 'ticket.set_field', { ticketId: ticket.uid, field: e.field, value: e.value }, who, model);
+    const evt = emit(db, 'ticket.set_field', { ticketId: ticket.uid, field: e.field, value: e.value }, who, model);
+    stampTicket(db, ticket.id, evt);
+    if (e.historyId) db.prepare('UPDATE ticket_history SET changed_at = ? WHERE id = ?').run(evt.ts, e.historyId);
   }
   const after = getTicket(db, ticket.id);
-  // One toast-shaped event per field. If nothing actually changed value-wise
-  // (recordHistory is a no-op for same-as-current), emit a single bare
-  // ticket.updated so listeners still know to refresh.
+  // One toast-shaped event per field.
   if (fieldChanges.length) {
     for (const change of fieldChanges) {
       emitChange({
@@ -724,7 +733,12 @@ export function addRelation(db, fromId, toId, type, who = null, model = null) {
   });
   tx();
   // Emit the single user intent; replay materializes the inverse (SCP-110).
-  emit(db, 'relation.add', { fromId: from.uid, toId: to.uid, type }, who, model);
+  const evt = emit(db, 'relation.add', { fromId: from.uid, toId: to.uid, type }, who, model);
+  const stamp = db.prepare(
+    'UPDATE ticket_relations SET created_at = ? WHERE from_ticket_id = ? AND to_ticket_id = ? AND type = ? AND created_at = ?'
+  );
+  stamp.run(evt.ts, from.id, to.id, type, now);
+  stamp.run(evt.ts, to.id, from.id, RELATION_INVERSE[type], now);
   emitChange({ type: 'relation.added', from: from.id, to: to.id, relType: type });
   return listRelations(db, from.id);
 }
@@ -777,7 +791,8 @@ export function addComment(db, ticketId, body, author = null, model = null) {
     )
     .run(t.id, displayAuthor, body, nowIso());
   const commentId = Number(res.lastInsertRowid);
-  emit(db, 'comment.add', { ticketId: t.uid, commentId: ulid(), author: author ?? null, body }, author, model);
+  const evt = emit(db, 'comment.add', { ticketId: t.uid, commentId: ulid(), author: author ?? null, body }, author, model);
+  db.prepare('UPDATE ticket_comments SET created_at = ? WHERE id = ?').run(evt.ts, commentId);
   emitChange({
     type: 'comment.added',
     id: t.id,
@@ -844,13 +859,15 @@ export function putArtifact(
        name=excluded.name, mime_type=excluded.mime_type, content=excluded.content,
        size_bytes=excluded.size_bytes, updated_at=excluded.updated_at`
   ).run(id, ticket.id, cleanName, mimeType, content, size, existing?.created_at ?? now, now);
-  emit(db, 'artifact.put', {
+  const evt = emit(db, 'artifact.put', {
     ticketId: ticket.uid,
     artifactId: id,
     name: cleanName,
     mimeType,
     content,
   }, who, model);
+  db.prepare(`UPDATE ticket_artifacts SET updated_at = ?${existing ? '' : ', created_at = ?'} WHERE id = ?`)
+    .run(...(existing ? [evt.ts] : [evt.ts, evt.ts]), id);
   emitChange({ type: 'artifact.updated', id: ticket.id, artifactId: id, name: cleanName });
   return getArtifact(db, ticket.id, id);
 }

@@ -10,6 +10,8 @@ import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { openWorkspaceDb } from './workspace-open.js';
 import { emitChange } from './events.js';
+import { openOnlineWorkspace } from './online-workspace.js';
+import { onlineBoard } from './remote-config.js';
 
 /* Hub-level registry of all attached workspaces. Survives hub restarts so the
    UI doesn't lose its world when the hub bounces. */
@@ -112,13 +114,22 @@ export class WorkspaceManager {
   attach(scopeDir, { label, persist = true, broadcast = true } = {}) {
     const abs = resolve(scopeDir);
     const id = workspaceIdFor(abs);
-    const existing = this.workspaces.get(id);
+    const existing = this.get(id);
     if (existing) {
       if (label && label !== existing.label) {
         existing.label = label;
         if (persist) this.save();
       }
       return existing;
+    }
+
+    const online = onlineBoard(abs);
+    if (online) {
+      const entry = openOnlineWorkspace({ id, scopeDir: abs, label: label || defaultLabelFor(abs), board: online });
+      this.workspaces.set(id, entry);
+      if (persist) this.save();
+      if (broadcast) emitChange({ type: 'workspace.attached', workspace: id });
+      return entry;
     }
 
     // Shared "open a workspace" sequence — see workspace-open.js. (Previously
@@ -214,6 +225,7 @@ export class WorkspaceManager {
     let watcher = null;
     try {
       watcher = watch(abs, { persistent: false }, (_event, filename) => {
+        if (filename === 'remote.json') { this.get(id); return; }
         if (!filename || !String(filename).startsWith('scope.db')) return;
         onChange();
       });
@@ -253,18 +265,33 @@ export class WorkspaceManager {
   detach(id, { persist = true, broadcast = true } = {}) {
     const ws = this.workspaces.get(id);
     if (!ws) return false;
+    ws.close?.();
     try { ws.watcher?.close(); } catch {}
     try { ws.db?.close(); } catch {}
-    import('./events.js').then(({ bus }) => bus.off('change', ws._tracker));
+    if (ws._tracker) import('./events.js').then(({ bus }) => bus.off('change', ws._tracker));
     this.workspaces.delete(id);
     if (persist) this.save();
     if (broadcast) emitChange({ type: 'workspace.detached', workspace: id });
     return true;
   }
 
-  /** Lookup by id, or `null`. */
+  /**
+   * Lookup by id, or `null`. `scope move` can change where a folder's board lives
+   * while the hub is running, so reopen it if it has: the old local copy must not
+   * be read or written after its board has gone online.
+   */
   get(id) {
-    return this.workspaces.get(id) || null;
+    const entry = this.workspaces.get(id);
+    if (!entry) return null;
+    let board;
+    try { board = onlineBoard(entry.scope_dir); }
+    catch { return entry; } // half-written or broken file: keep what works
+    if (board?.project === entry.online?.project && board?.url.replace(/\/+$/, '') === entry.online?.url) {
+      entry.checkSignIn?.();
+      return entry;
+    }
+    this.detach(id, { persist: false, broadcast: false });
+    return this.attach(entry.scope_dir, { label: entry.label, persist: false });
   }
 
   /** All workspaces in attach order. */
@@ -289,7 +316,7 @@ export class WorkspaceManager {
       if (!w) throw new Error(`Unknown workspace: ${id}`);
       return w;
     }
-    const first = [...this.workspaces.values()][0];
+    const first = this.get([...this.workspaces.keys()][0]);
     if (!first) throw new Error('No workspaces attached to this hub');
     return first;
   }

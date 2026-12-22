@@ -61,9 +61,12 @@ export function eventsDirForDb(db) {
  *
  * @param {string} dir - the events directory (from eventsDir / eventsDirForDb)
  * @param {object} event
+ * @param {object} [options]
+ * @param {boolean} [options.durable=true] - wait for the disk. Only a copy that can be
+ *   fetched again, such as the hosted hub's replica, may turn this off.
  * @returns {object} the same event
  */
-export function appendEvent(dir, event) {
+export function appendEvent(dir, event, { durable = true } = {}) {
   validateEvent(event);
   // Defense-in-depth (SCP-196): validateEvent already constrains id to a ULID,
   // but the id becomes a filename here, so refuse anything that isn't a bare
@@ -86,11 +89,12 @@ export function appendEvent(dir, event) {
   const fd = openSync(tmpPath, 'w', 0o600);
   try {
     writeFileSync(fd, JSON.stringify(event, null, 2));
-    fsyncSync(fd);
+    if (durable) fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
   renameSync(tmpPath, finalPath);
+  if (!durable) return event;
   // Persist the directory entry as well as the file contents. Some filesystems
   // reject fsync on directories; the file is still atomically visible there.
   try {

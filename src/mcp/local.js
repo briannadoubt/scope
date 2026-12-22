@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { findScopeDir } from '../db.js';
 import { gitChangedFiles, gitExecutionContext } from '../git-context.js';
 import { ScopeCliError, workspaceRevision } from '../protocol.js';
+import { callOnlineOperation } from '../online-board.js';
 import { onlineBoard } from '../remote-config.js';
 import { getWorkspace } from '../repo.js';
 import { bindRegisteredAgent } from '../session-bridge.js';
@@ -21,7 +22,6 @@ import { openWorkspaceDb } from '../workspace-open.js';
 import { ACCOUNT_TOOLS } from './account-tools.js';
 import { boardOperation, boardTools, callOperation, presentResult } from './board-tools.js';
 import { DEPRECATED_COMMANDS, LONG_RUNNING_COMMANDS, MACHINE_COMMANDS, REFUSED_COMMANDS } from './cli-surface.js';
-import { callHubTool } from './hub-client.js';
 import { errorMessage, handleMessage, RpcError } from './protocol.js';
 
 const SCOPE_BIN = fileURLToPath(new URL('../../bin/scope.js', import.meta.url));
@@ -58,12 +58,7 @@ async function runOperationTool(server, operation, args) {
   const { workspacePath: path, full, ...input } = args;
   const { cwd, scopeDir } = scopeDirFor(path);
   const online = onlineBoard(scopeDir);
-  if (online) {
-    if (operation.write && operation.props.worktree && !input.worktree) Object.assign(input, claimDefaults(cwd, input));
-    if (operation.name === 'lease_renew' && !input.files) input.files = gitChangedFiles(cwd);
-    return callHubTool(online, `scope_${operation.name}`,
-      { ...input, board: online.project, ...(operation.compact ? { full: !!full } : {}) }, { write: operation.write });
-  }
+  if (online) return callOnlineOperation(online, operation, input, { cwd, full: !!full });
   const { db } = openWorkspaceDb(scopeDir);
   try {
     const ctx = {
@@ -83,12 +78,6 @@ async function runOperationTool(server, operation, args) {
   } finally {
     db.close();
   }
-}
-
-function claimDefaults(cwd, input) {
-  const git = gitExecutionContext(cwd);
-  return Object.fromEntries(Object.entries({ worktree: git.worktree, branch: input.branch ?? git.branch, base: input.base ?? git.baseSha })
-    .filter(([, value]) => value));
 }
 
 /* ---------------------------------- CLI ----------------------------------- */

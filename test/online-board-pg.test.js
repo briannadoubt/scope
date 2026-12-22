@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -138,4 +138,15 @@ test('a write left on disk by a crash is discarded, not saved later', { skip }, 
   await refreshReplica(pool, reopened);
   assert.deepEqual(listTickets(reopened.db), []);
   assert.ok(!(await pullEvents(pool, tenantId)).events.some((e) => e.kind === 'ticket.create'));
+});
+
+test('a replica damaged by a crash is thrown away and fetched again', { skip }, async () => {
+  const { tenantId } = await board();
+  const rep = await ensureReplica(pool, tenantId);
+  await mutateReplica(pool, rep, ({ db }) => createTicket(db, { type: 'story', title: 'Kept' }));
+  const dir = join(rep.scopeDir, 'events');
+  evictReplica(tenantId);
+  writeFileSync(join(dir, readdirSync(dir)[0]), '');
+  const again = await ensureReplica(pool, tenantId);
+  assert.deepEqual(listTickets(again.db).map((ticket) => ticket.title), ['Kept']);
 });

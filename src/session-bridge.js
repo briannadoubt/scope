@@ -23,6 +23,7 @@ import {
 } from './agent-mailbox.js';
 import { parseDuration, releaseLease } from './agent-runtime.js';
 import { ScopeCliError } from './protocol.js';
+import { onlineBoard } from './remote-config.js';
 import { openWorkspaceDb } from './workspace-open.js';
 
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
@@ -632,6 +633,17 @@ export class SessionBridgeRunner {
     this.ownsLock = false;
   }
 
+  /** The bridge only delivers on local boards. A board that moved online is dropped. */
+  isLocal(scopeDir) {
+    let online;
+    try { online = onlineBoard(scopeDir); } catch { return false; }
+    if (!online) return true;
+    const key = resolve(scopeDir);
+    this.dbs.get(key)?.close();
+    this.dbs.delete(key);
+    return false;
+  }
+
   workspaceDb(scopeDir) {
     const key = resolve(scopeDir);
     if (!this.dbs.has(key)) this.dbs.set(key, this.openWorkspace(key).db);
@@ -643,7 +655,8 @@ export class SessionBridgeRunner {
     this.running = true;
     try {
       heartbeatRunner(this.paths, this.now);
-      const bindings = readBridgeConfig({ path: this.paths.config }).bindings;
+      const bindings = readBridgeConfig({ path: this.paths.config }).bindings
+        .filter((binding) => this.isLocal(binding.scopeDir));
       await Promise.all(bindings.map(async (binding) => {
         this.renewPresence(binding);
         await this.processBinding(binding);

@@ -41,7 +41,7 @@ export async function listProjectBoards(pool, accountId) {
        FROM memberships m
        JOIN projects p ON p.tenant_id = m.tenant_id
        LEFT JOIN workspace w ON w.tenant_id = m.tenant_id
-      WHERE m.account_id = $1 AND p.archived_at IS NULL
+      WHERE m.account_id = $1 AND p.archived_at IS NULL AND NOT p.importing
       ORDER BY p.created_at`, [accountId]
   )).rows;
   return rows.map((r) => ({

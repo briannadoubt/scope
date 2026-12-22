@@ -23,6 +23,8 @@ export const MACHINE_COMMANDS = Object.freeze({
   'bridge run': 'runs a background process on this computer',
   sync: 'copies events between this computer and a hub',
   connect: 'links this folder to a hosted board',
+  'move online': 'moves this folder\'s board to a hub',
+  'move local': 'moves this folder\'s board to this computer',
   'events status': 'reads where this computer stores events',
   'events move-to-local': 'moves event files on this computer',
   'events move-to-git': 'moves event files on this computer',
