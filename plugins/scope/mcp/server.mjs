@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const widgetHtml = readFileSync(new URL('./scope-widget.html', import.meta.url), 'utf8');
@@ -696,7 +697,7 @@ function errorResponse(id, error) {
     jsonrpc: '2.0',
     id,
     error: {
-      code: -32000,
+      code: Number.isInteger(error.rpcCode) ? error.rpcCode : -32000,
       message: error.message || String(error),
       data: {
         scopeCode: error.code || 'INTERNAL_ERROR',
@@ -707,16 +708,24 @@ function errorResponse(id, error) {
   };
 }
 
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+
+function rpcError(rpcCode, message) {
+  return Object.assign(new Error(message), { rpcCode });
+}
+
 async function handle(message) {
   switch (message.method) {
     case 'initialize':
       return response(message.id, {
-        protocolVersion: message.params?.protocolVersion || '2025-06-18',
+        // Echo a version we implement; otherwise offer our newest and let the client decide.
+        protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(message.params?.protocolVersion)
+          ? message.params.protocolVersion : SUPPORTED_PROTOCOL_VERSIONS[0],
         capabilities: { tools: {}, resources: {} },
         serverInfo: { name: 'scope', version: '0.3.0' }
       });
-    case 'notifications/initialized':
-      return null;
+    case 'ping':
+      return response(message.id, {});
     case 'tools/list':
       return response(message.id, { tools });
     case 'tools/call':
@@ -740,43 +749,41 @@ async function handle(message) {
         }]
       });
     default:
-      if (message.id === undefined) return null;
-      throw new Error(`Unsupported method: ${message.method}`);
+      throw rpcError(-32601, `Unsupported method: ${message.method}`);
   }
 }
 
-let buffer = Buffer.alloc(0);
-process.stdin.on('data', (chunk) => {
-  buffer = Buffer.concat([buffer, chunk]);
-  drain().catch((error) => {
-    write(errorResponse(null, error));
-  });
+// MCP stdio transport: one JSON-RPC message per line, with no embedded newlines.
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+let queue = Promise.resolve();
+lines.on('line', (line) => {
+  if (!line.trim()) return;
+  queue = queue.then(() => receive(line));
 });
 
-async function drain() {
-  while (true) {
-    const headerEnd = buffer.indexOf('\r\n\r\n');
-    if (headerEnd === -1) return;
-    const header = buffer.slice(0, headerEnd).toString('utf8');
-    const match = /^Content-Length:\s*(\d+)/im.exec(header);
-    if (!match) throw new Error('Missing Content-Length header');
-    const length = Number(match[1]);
-    const bodyStart = headerEnd + 4;
-    const bodyEnd = bodyStart + length;
-    if (buffer.length < bodyEnd) return;
-    const body = buffer.slice(bodyStart, bodyEnd).toString('utf8');
-    buffer = buffer.slice(bodyEnd);
-    const message = JSON.parse(body);
-    try {
-      const reply = await handle(message);
-      if (reply) write(reply);
-    } catch (error) {
-      write(errorResponse(message.id, error));
+async function receive(line) {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    write(errorResponse(null, rpcError(-32700, 'Parse error')));
+    return;
+  }
+  if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.method !== 'string') {
+    // Responses to server requests need no reply; anything else is malformed.
+    if (message?.id === undefined || !('result' in message || 'error' in message)) {
+      write(errorResponse(null, rpcError(-32600, 'Invalid request')));
     }
+    return;
+  }
+  if (message.id === undefined) return; // Notifications never receive a response.
+  try {
+    write(await handle(message));
+  } catch (error) {
+    write(errorResponse(message.id, error));
   }
 }
 
 function write(message) {
-  const body = JSON.stringify(message);
-  process.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+  process.stdout.write(`${JSON.stringify(message)}\n`);
 }

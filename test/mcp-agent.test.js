@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 
 import { createTempScope } from './helpers.js';
 import { createTicket, updateWorkspace } from '../src/repo.js';
@@ -11,35 +12,23 @@ function mcpClient(scopeDir) {
     env: { ...process.env, SCOPE_BIN: resolve('bin/scope.js'), SCOPE_DIR: scopeDir },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  let buffer = Buffer.alloc(0);
   let nextId = 1;
   const waiting = new Map();
+  const unsolicited = [];
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
-  child.stdout.on('data', (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    while (true) {
-      const headerEnd = buffer.indexOf('\r\n\r\n');
-      if (headerEnd < 0) break;
-      const match = /Content-Length:\s*(\d+)/i.exec(buffer.slice(0, headerEnd).toString());
-      if (!match) throw new Error('bad MCP frame');
-      const length = Number(match[1]);
-      const end = headerEnd + 4 + length;
-      if (buffer.length < end) break;
-      const message = JSON.parse(buffer.slice(headerEnd + 4, end).toString());
-      buffer = buffer.slice(end);
-      const waiter = waiting.get(message.id);
-      if (waiter) {
-        waiting.delete(message.id);
-        message.error ? waiter.reject(new Error(JSON.stringify(message.error))) : waiter.resolve(message.result);
-      }
-    }
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const message = JSON.parse(line);
+    const waiter = waiting.get(message.id);
+    if (!waiter) { unsolicited.push(message); return; }
+    waiting.delete(message.id);
+    message.error ? waiter.reject(new Error(JSON.stringify(message.error))) : waiter.resolve(message.result);
   });
   return {
     call(method, params = {}) {
       const id = nextId++;
       const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
-      child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+      child.stdin.write(`${body}\n`);
       return new Promise((resolvePromise, reject) => {
         const timer = setTimeout(() => reject(new Error(`MCP timeout: ${stderr}`)), 5000);
         waiting.set(id, {
@@ -48,6 +37,8 @@ function mcpClient(scopeDir) {
         });
       });
     },
+    send(line) { child.stdin.write(`${line}\n`); },
+    unsolicited,
     close() {
       child.stdin.end();
       child.kill();
@@ -149,6 +140,34 @@ test('MCP adapter unwraps protocol envelopes and drives the agent lifecycle', as
       },
     });
     assert.equal(complete.structuredContent.ticket.status, 'done');
+  } finally {
+    client.close();
+    scope.cleanup();
+  }
+});
+
+test('stdio transport follows the MCP lifecycle with newline-delimited messages', async () => {
+  const scope = createTempScope();
+  scope.db.close();
+  const client = mcpClient(scope.scopeDir);
+  try {
+    const init = await client.call('initialize', {
+      protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '0' },
+    });
+    assert.equal(init.protocolVersion, '2025-03-26');
+    assert.equal(init.serverInfo.name, 'scope');
+    client.send('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+    client.send('{"jsonrpc":"2.0","method":"notifications/unknown"}');
+    assert.deepEqual(await client.call('ping'), {});
+    assert.ok((await client.call('tools/list')).tools.some((tool) => tool.name === 'scope_board'));
+    assert.deepEqual(client.unsolicited, [], 'notifications get no response');
+
+    const future = await client.call('initialize', { protocolVersion: '2999-01-01' });
+    assert.equal(future.protocolVersion, '2025-06-18');
+    await assert.rejects(client.call('nope'), /-32601/);
+    client.send('not json');
+    await client.call('ping');
+    assert.equal(client.unsolicited[0].error.code, -32700);
   } finally {
     client.close();
     scope.cleanup();
