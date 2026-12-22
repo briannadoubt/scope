@@ -18,6 +18,8 @@ if [[ "$TABLES" != "0" ]]; then
 fi
 
 # All or nothing: a failed restore leaves the database empty.
-gunzip -c "$DUMP" | psql "$URL" -q -v ON_ERROR_STOP=1 --single-transaction > /dev/null
+# pg_dump 17 and later sets transaction_timeout, which Postgres 16 rejects. Zero
+# is the default anyway.
+gunzip -c "$DUMP" | LC_ALL=C sed '/^SET transaction_timeout = 0;$/d' | psql "$URL" -q -v ON_ERROR_STOP=1 --single-transaction > /dev/null
 echo "[restore] loaded $DUMP"
 SCOPE_PG_URL="$URL" node "$HERE/check-restore.mjs"
