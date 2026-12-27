@@ -40,6 +40,7 @@ struct BoardEvent: Codable, Equatable, Sendable {
 
 // MARK: - Order
 
+/// Milliseconds are `Int64` because `Int` is too small for them on older Apple Watches.
 enum Stamp {
     /// The stamp an event sorts by: its own, or one made from its recorded time.
     static func of(_ event: BoardEvent) -> String {
@@ -49,21 +50,21 @@ enum Stamp {
 
     /// Always later than `previous`, even if this device's clock is behind, so an
     /// edit beats everything its author could already see.
-    static func next(after previous: String?, at now: Int) -> String {
+    static func next(after previous: String?, at now: Int64) -> String {
         guard let previous else { return text(milliseconds: now, count: 0) }
-        let parts = previous.split(separator: "-").compactMap { Int($0) }
+        let parts = previous.split(separator: "-").compactMap { Int64($0) }
         guard parts.count == 2, parts[0] >= now else { return text(milliseconds: now, count: 0) }
         if parts[1] < 999_999 { return text(milliseconds: parts[0], count: parts[1] + 1) }
         return parts[0] < 9_999_999_999_999 ? text(milliseconds: parts[0] + 1, count: 0) : previous
     }
 
-    static func milliseconds(_ date: Date) -> Int { Int((date.timeIntervalSince1970 * 1000).rounded()) }
+    static func milliseconds(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
-    private static func text(milliseconds: Int, count: Int) -> String {
+    private static func text(milliseconds: Int64, count: Int64) -> String {
         padded(milliseconds, 13) + "-" + padded(count, 6)
     }
 
-    private static func padded(_ number: Int, _ width: Int) -> String {
+    private static func padded(_ number: Int64, _ width: Int) -> String {
         let digits = String(number)
         return String(repeating: "0", count: max(0, width - digits.count)) + digits
     }
@@ -104,8 +105,8 @@ extension [BoardEvent] {
 enum ULID {
     private static let letters = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
 
-    static func make(at milliseconds: Int) -> String {
-        let time = (0..<10).map { letters[(milliseconds >> (5 * (9 - $0))) & 31] }
+    static func make(at milliseconds: Int64) -> String {
+        let time = (0..<10).map { letters[Int((milliseconds >> Int64(5 * (9 - $0))) & 31)] }
         return String(time + (0..<16).map { _ in letters.randomElement()! })
     }
 }
