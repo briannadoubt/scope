@@ -346,7 +346,13 @@ final class DeviceSync {
         }
         guard let sync = boards[id] else { return }
         if sync.store.mailbox != ways[0].mailbox { try sync.store.startMailboxOver(at: ways[0].mailbox) }
-        guard sync.locked.canSend else { return }
+    }
+
+    /// Lets every device of the group into a board, and nobody who was removed. Only right
+    /// after fetching: removing a device says how many of its packets count, so one that
+    /// isn't here yet would be lost, and with it whoever that packet let in.
+    private func matchDevices(_ sync: BoardSync) throws {
+        guard let group, sync.locked.canSend, let ways = group.shares[sync.board.id], ways[0].welcome.board == sync.locked.id else { return }
         for member in group.locked.members where !ways.contains(where: { $0.to == member }) {
             guard let card = group.locked.card(of: member), !sync.locked.removed.contains(member) else { continue }
             try group.share(sync, with: member, try sync.add(card))
@@ -371,7 +377,10 @@ final class DeviceSync {
         try await exchange(sync.store, take: {
             try sync.receive($0)
             self.keeper?.boardsChanged()
-        }, prepare: { try sync.packetsToSend() })
+        }, prepare: {
+            try self.matchDevices(sync)
+            try sync.packetsToSend()
+        })
     }
 
     private func exchange(

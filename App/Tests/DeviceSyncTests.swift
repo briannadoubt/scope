@@ -211,6 +211,23 @@ struct DeviceSyncTests {
         #expect(ben.titles("Kitchen") == ["Mine", "Secret"] && ana.titles("Kitchen") == ben.titles("Kitchen"))
     }
 
+    /// Ana hears of the removal before she has what the removed device did on the board.
+    @Test func whatARemovedDeviceDidBeforeStillCounts() async throws {
+        let ana = Phone(server), ben = Phone(server), cat = Phone(server)
+        _ = try ana.start("Kitchen")
+        try await pair(ana, ben)
+        await turns(ana, ben)
+        try await pair(ben, cat)
+        try ben.add("From Ben", to: "Kitchen")
+        await turns(ben, cat)
+        try cat.sync.remove(try #require(ben.sync.members.first { $0.isThisDevice }).id)
+        await turns(cat)
+        await turns(ana, cat)
+        try ana.add("From Ana", to: "Kitchen")
+        await turns(ana, cat)
+        #expect(ana.titles("Kitchen") == ["From Ana", "From Ben"] && cat.titles("Kitchen") == ana.titles("Kitchen"))
+    }
+
     @Test func oneMailboxBeingDownDoesNotHoldUpOthers() async throws {
         let ana = Phone(server), ben = Phone(server), other = URL(string: "https://other.example")!
         let kitchen = try ana.start("Kitchen")
