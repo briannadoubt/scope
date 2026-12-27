@@ -165,6 +165,7 @@ export class MailboxStore {
   }
 
   create(id, device, keys) {
+    const made = crypto.randomBytes(8).toString('hex');
     this.db.transaction(() => {
       const box = this.db.prepare('SELECT state FROM mailboxes WHERE id = ?').get(id);
       const isIn = () => this.db.prepare('SELECT 1 FROM devices WHERE mailbox = ? AND key = ? AND NOT removed').get(id, device);
@@ -173,9 +174,10 @@ export class MailboxStore {
       this.db.prepare(`
         INSERT INTO mailboxes (id, made, day) VALUES (?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET made = excluded.made, day = excluded.day, state = 'open'
-      `).run(id, crypto.randomBytes(8).toString('hex'), Math.floor(Date.now() / DAY_MS));
+      `).run(id, made, Math.floor(Date.now() / DAY_MS));
       this.devices(id, { add: keys, remove: [] });
     })();
+    return made;
   }
 
   /** Removing always wins, so a device that hasn't heard yet can't let the removed one back in. */
@@ -436,8 +438,7 @@ export function mailboxRouter(store, { address = (req) => req.ip, host } = {}) {
     const devices = keys(json(req).devices);
     if (!devices.includes(device)) throw new Refused(400, 'bad_request');
     limit(creations, req);
-    store.create(req.params.mailbox, device, devices);
-    res.status(201).json({});
+    res.status(201).json({ made: store.create(req.params.mailbox, device, devices) });
   });
 
   router.delete('/boxes/:mailbox', byDevice(0), (req, res) => {

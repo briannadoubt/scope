@@ -3286,7 +3286,7 @@ export function buildProgram() {
       };
       const mb = 1024 * 1024;
       if (opts.address && !/^https:/.test(opts.address)) fail('--address must start with https://.', { code: 'INVALID_ARGUMENT' });
-      const publicHost = opts.address && URL.parse(opts.address)?.host;
+      const publicHost = opts.address && URL.canParse(opts.address) && new URL(opts.address).host;
       if (opts.address && !publicHost) fail('--address must be a web address.', { code: 'INVALID_ARGUMENT' });
       const { startMailbox } = await import('./mailbox.js');
       const server = await startMailbox({

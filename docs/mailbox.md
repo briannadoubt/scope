@@ -53,7 +53,7 @@ lowercase hex, made by the device that creates it. Paths follow the mailbox's ad
 | Request | Does |
 |---|---|
 | `GET /` | says what it is: `{service, version, limit}` |
-| `PUT /boxes/ID` `{devices: [key]}` | creates it, for these devices |
+| `PUT /boxes/ID` `{devices: [key]}` | creates it, for these devices, and answers `{made}` |
 | `POST /boxes/ID/packets` `{packets: [packet]}` | adds packets; ones it has are skipped |
 | `GET /boxes/ID/packets?after=N&wait=1` | `{made, packets, next, more}`; `wait` holds the answer for up to 25 seconds when there are none |
 | `POST /boxes/ID/devices` `{add: [key], remove: [key]}` | lets devices in or shuts them out; a removed one can't be let in again |
