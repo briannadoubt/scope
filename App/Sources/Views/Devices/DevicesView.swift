@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Something the person wants to do with their devices.
 enum DevicesRequest: Equatable {
-    case add, join, rename, stop
+    case add, join, rename, stop, makeCode, useCode
     case remove(DeviceSync.Member)
 }
 
@@ -53,6 +53,8 @@ private struct DevicesRequests: ViewModifier {
         content
             .sheet(isPresented: isAsking(.add)) { AddDeviceView(letsIn: true, sync: sync).sheetSize() }
             .sheet(isPresented: isAsking(.join)) { AddDeviceView(letsIn: false, sync: sync).sheetSize() }
+            .sheet(isPresented: isAsking(.makeCode)) { MakeRecoveryCodeView(sync: sync).sheetSize() }
+            .sheet(isPresented: isAsking(.useCode)) { UseRecoveryCodeView(sync: sync).sheetSize() }
             .onChange(of: request) { if request == .rename { newName = Device.name } }
             .alert("Name This Device", isPresented: isAsking(.rename)) {
                 TextField("Name", text: $newName)
@@ -74,7 +76,9 @@ private struct DevicesRequests: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                 Button("Stop Syncing", role: .destructive) { attempt { try await sync.leave() } }
             } message: {
-                Text("Your boards stay here and on your other devices, but changes no longer reach each other.")
+                Text(sync.members.count > 1
+                    ? "Your boards stay here and on your other devices, but changes no longer reach each other."
+                    : "Your boards stay here. If you have a recovery code, it stops working.")
             }
             .alert("That Didn't Work", isPresented: .init(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                 Button("OK", role: .cancel) {}

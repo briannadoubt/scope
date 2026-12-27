@@ -13,15 +13,23 @@ actor TestMailboxes: MeetingPlace {
     var meetings: [String: [Data]] = [:]
     var downAddresses: Set<URL> = []
     var limit = Int.max
+    /// How many more requests get an answer before the connection is gone.
+    var requestsLeft = Int.max
 
     func setDown(_ address: URL, _ isDown: Bool) { if isDown { downAddresses.insert(address) } else { downAddresses.remove(address) } }
     func setLimit(_ limit: Int) { self.limit = limit }
+    func answerOnly(_ count: Int) { requestsLeft = count }
+    private func answer() throws {
+        guard requestsLeft > 0 else { throw URLError(.notConnectedToInternet) }
+        if requestsLeft < .max { requestsLeft -= 1 }
+    }
     func loseEverything() { boxes = [:] }
     var everything: [Data] { boxes.values.flatMap(\.packets) + meetings.values.joined() }
 
     nonisolated func mailbox(_ place: MailboxPlace, _ device: DeviceKeys) -> Mailbox { Client(server: self, place: place, key: device.card.sign) }
 
     func use<Result: Sendable>(_ place: MailboxPlace, _ key: Data, _ work: @Sendable (inout Box) throws -> Result) throws -> Result {
+        try answer()
         guard !downAddresses.contains(place.address) else { throw URLError(.cannotConnectToHost) }
         guard var box = boxes[place.id] else { throw MailboxError.noMailbox }
         if box.isDeleted { throw MailboxError.deleted }
@@ -33,6 +41,7 @@ actor TestMailboxes: MeetingPlace {
     }
 
     func create(_ place: MailboxPlace, _ devices: Set<Data>) throws -> String {
+        try answer()
         guard !downAddresses.contains(place.address) else { throw URLError(.cannotConnectToHost) }
         guard boxes[place.id] == nil else { throw MailboxError.exists }
         let box = Box(allowed: devices)

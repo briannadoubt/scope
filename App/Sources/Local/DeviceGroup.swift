@@ -123,6 +123,40 @@ final class DeviceGroup {
         if locked.names[device.id] != Device.name { try write(Line(kind: "device.here", board: "")) }
     }
 
+    // MARK: Recovery codes
+
+    /// A code that lets a new device in, for as long as it is one of the group's devices.
+    struct Recovery: Equatable {
+        /// The device the code stands for.
+        let device: String
+        /// Its mailbox, and what belongs in there.
+        let mailbox: MailboxPlace, packet: Data
+        let made: Date?
+    }
+
+    /// The newest is last. There is more than one only if two devices made theirs while apart.
+    var recoveries: [Recovery] {
+        let members = Set(locked.members)
+        var found: [Recovery] = []
+        for line in lines where line.kind == "device.recovery" {
+            guard let device = line.to, members.contains(device), let mailbox = line.mailbox,
+                  let packet = line.sealed.flatMap({ Data(base64Encoded: $0) }) else { continue }
+            found.removeAll { $0.device == device }
+            found.append(Recovery(device: device, mailbox: mailbox, packet: packet, made: ULID.date(of: line.id)))
+        }
+        return found
+    }
+
+    /// Devices a person can hold, so without recovery codes.
+    var people: [String] {
+        let codes = Set(recoveries.map(\.device))
+        return locked.members.filter { !codes.contains($0) }
+    }
+
+    func keep(_ code: RecoveryCode, _ packet: Data, at mailbox: MailboxPlace) throws {
+        try write(Line(kind: "device.recovery", board: "", mailbox: mailbox, to: code.device.id, sealed: packet.base64EncodedString()))
+    }
+
     // MARK: Mailboxes to delete
 
     private var leftoversFile: URL { folder.appending(path: "leftovers.json") }

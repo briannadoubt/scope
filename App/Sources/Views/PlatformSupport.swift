@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -224,6 +225,18 @@ enum Device {
         true
         #endif
     }()
+
+    /// For something that shouldn't stay on the clipboard, or reach other devices through it.
+    static func copySecret(_ text: String) {
+        #if os(macOS)
+        copy(text)
+        NSPasteboard.general.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        #elseif !os(tvOS) && !os(watchOS)
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 10 * 60)]
+        )
+        #endif
+    }
 
     static func copy(_ text: String) {
         #if os(macOS)

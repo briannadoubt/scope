@@ -6,6 +6,9 @@
 
 - **The iPhone and iPad app works by itself.** Start a board in the app and it is
   kept on that device, with no account, hub or connection. Hub boards still work next to it.
+- **Recovery code.** If you lose your devices, a code you saved brings all boards back.
+  Nobody can do that without it, including whoever runs the mailbox.
+- **Export a board** as a document that opens without Scope.
 - **Android app** in `Android/`, matching the iOS app. Build it from source for now.
   It works by itself too: start a board and it is kept on the device, without a hub.
 - **A locked mailbox** (`scope mailbox`) where a board's devices will leave changes for

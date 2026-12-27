@@ -107,7 +107,7 @@ final class AppStore {
     private static let lastBoardKey = "lastBoardOnThisDevice"
 
     /// The board on screen, if it is kept on this device.
-    private var localBoard: LocalBoard? {
+    var localBoard: LocalBoard? {
         guard let selected = _selectedWorkspace, selected.isOnThisDevice else { return nil }
         return boardsHere.first { $0.id == selected.id }
     }

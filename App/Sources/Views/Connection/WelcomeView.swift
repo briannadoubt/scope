@@ -3,10 +3,10 @@ import SwiftUI
 #if !os(tvOS) && !os(watchOS)
 /// Shown until there is a board: start one on this device, or open a hub's.
 struct WelcomeView: View {
+    /// Shown by what is around this view, which goes away once a board is there.
+    @Binding var request: DevicesRequest?
     @State private var isStartingBoard = false
-    @Environment(AppStore.self) private var store
     @State private var isConnecting = false
-    @State private var isJoining = false
 
     var body: some View {
         ScrollView {
@@ -33,13 +33,15 @@ struct WelcomeView: View {
                         Text("Start a Board").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    Button { isJoining = true } label: {
+                    Button { request = .join } label: {
                         Text("I Have Scope on Another Device").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
-                    Button("Connect to a Hub") { isConnecting = true }
+                    Button("Use a Recovery Code") { request = .useCode }
                         .buttonStyle(.borderless)
                         .padding(.top, 4)
+                    Button("Connect to a Hub") { isConnecting = true }
+                        .buttonStyle(.borderless)
                 }
                 .controlSize(.large)
                 .frame(maxWidth: 320)
@@ -51,7 +53,6 @@ struct WelcomeView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .sheet(isPresented: $isStartingBoard) { StartBoardView().sheetSize() }
-        .sheet(isPresented: $isJoining) { AddDeviceView(letsIn: false, sync: store.devices).sheetSize() }
         .sheet(isPresented: $isConnecting) { ConnectionView(isSheet: true).sheetSize() }
     }
 }
@@ -120,6 +121,6 @@ struct StartBoardView: View {
     }
 }
 
-#Preview("Welcome") { WelcomeView().environment(AppStore()) }
+#Preview("Welcome") { WelcomeView(request: .constant(nil)).environment(AppStore()) }
 #Preview("New board") { StartBoardView().environment(AppStore()) }
 #endif
