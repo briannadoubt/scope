@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A board kept on this device, as a file with one change per line. The file is
@@ -8,8 +9,8 @@ final class LocalBoard {
     private let file: URL
     private let now: () -> Date
     private var events: [BoardEvent] = []
-    /// Every change in the file, also those only a newer version can read.
-    private var ids: Set<String> = []
+    /// The version kept of every change in the file, also of those only a newer app can read.
+    private var kept: [String: Data] = [:]
     /// Where the last whole line ends. Anything after it was cut off while being
     /// written, so it was never shown as saved.
     private var end: UInt64 = 0
@@ -54,9 +55,13 @@ final class LocalBoard {
         self.file = file
         self.now = now
         isShared = BoardSync.isSetUp(in: file.deletingLastPathComponent())
-        let contents = try? Data(contentsOf: file)
-        let whole = Self.wholeLines(contents ?? Data())
-        if contents != nil, whole.isEmpty, !isShared { return nil }
+        guard let contents = try? Data(contentsOf: file) else {
+            // It may be fine a moment later, so nothing may be written over it.
+            unreadable = .damaged
+            return
+        }
+        let whole = Self.wholeLines(contents)
+        if whole.isEmpty, !isShared { return nil }
         end = UInt64(whole.count)
         for line in whole.split(separator: UInt8(ascii: "\n")) { take(Data(line)) }
         state = BoardState(replaying: events)
@@ -87,11 +92,18 @@ final class LocalBoard {
         data.lastIndex(of: UInt8(ascii: "\n")).map { data[...$0] } ?? Data()
     }
 
-    /// Reads one line of the file, or notes why it can't be read.
+    /// Reads one line of the file, or notes why it can't be read. If a change has two
+    /// versions, every device keeps the same one.
     private func take(_ line: Data) {
-        let decoder = JSONDecoder()
-        if let id = try? decoder.decode(Id.self, from: line).id { ids.insert(id) }
-        if let event = try? decoder.decode(BoardEvent.self, from: line) {
+        if let id = Self.id(of: line) {
+            let hash = Data(SHA256.hash(data: line))
+            if let old = kept[id] {
+                guard hash.lexicographicallyPrecedes(old) else { return }
+                events.removeAll { $0.id == id }
+            }
+            kept[id] = hash
+        }
+        if let event = BoardEvent(line: line) {
             if event.isFromNewerVersion { unreadable = .newerVersion }
             if event.kind == "workspace.init" { hasStarted = true }
             events.append(event)
@@ -100,13 +112,14 @@ final class LocalBoard {
         }
     }
 
+    private static func id(of line: Data) -> String? { LockedJSON.change(line)?.id }
+
     private static func isNewer(_ line: Data) -> Bool {
         (try? JSONDecoder().decode(Version.self, from: line).v).map { $0 > BoardEvent.formatVersion } ?? false
     }
 
     static let fileName = "changes.jsonl"
     private struct Version: Decodable { let v: Int }
-    private struct Id: Decodable { let id: String }
 
     var workspace: Workspace {
         Workspace(
@@ -217,31 +230,39 @@ final class LocalBoard {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        try save(try new.map(encoder.encode))
-        events += new
-        ids.formUnion(new.map(\.id))
+        let lines = try new.map(encoder.encode)
+        try save(lines)
+        lines.forEach(take)
         state = BoardState(replaying: events)
     }
 
     /// Every change as it is written in the file, for sending to other devices.
     func lines() throws -> [Data] {
-        Self.wholeLines(try Data(contentsOf: file)).split(separator: UInt8(ascii: "\n")).map { Data($0) }
+        guard unreadable != .damaged else { throw Problem.damaged }
+        // Only what was shown as saved.
+        return try Data(contentsOf: file).prefix(Int(end)).split(separator: UInt8(ascii: "\n")).map { Data($0) }
     }
 
-    /// Adds changes from other devices, exactly as they were written. Ones already
-    /// here are skipped, and so are ones that aren't changes at all.
-    func merge(_ changes: [String: Data]) throws {
-        let decoder = JSONDecoder()
-        let new = changes.filter { id, line in
-            !ids.contains(id) && ((try? decoder.decode(BoardEvent.self, from: line)) != nil || Self.isNewer(line))
-        }.sorted { $0.key < $1.key }.map(\.value)
-        guard !new.isEmpty else { return }
-        try save(new)
-        new.forEach(take)
-        state = BoardState(replaying: events)
+    /// Adds changes from other devices, exactly as they were written, and skips what is
+    /// here already. Returns how many this version of Scope can't make sense of.
+    @discardableResult
+    func merge(_ changes: [String: Data]) throws -> Int {
+        var unclear = 0
+        var new: [Data] = []
+        for (id, line) in changes.sorted(by: { $0.key < $1.key }) {
+            if let old = kept[id], !Data(SHA256.hash(data: line)).lexicographicallyPrecedes(old) { continue }
+            if BoardEvent(line: line) != nil || Self.isNewer(line) { new.append(line) } else { unclear += 1 }
+        }
+        if !new.isEmpty {
+            try save(new)
+            new.forEach(take)
+            state = BoardState(replaying: events)
+        }
+        return unclear
     }
 
     private func save(_ new: [Data]) throws {
+        guard unreadable != .damaged else { throw Problem.damaged }
         var lines = Data()
         for line in new { lines += line + [UInt8(ascii: "\n")] }
         let handle = try FileHandle(forWritingTo: file)
@@ -302,4 +323,18 @@ struct LocalBoards {
     }
 
     static func isValid(key: String) -> Bool { key.wholeMatch(of: /[A-Z][A-Z0-9]{1,9}/) != nil }
+}
+
+extension BoardEvent {
+    /// Other versions of Scope could write half an emoji, which Swift won't read. It is
+    /// shown as a question mark, and the file keeps it as it was.
+    init?(line: Data) {
+        let decoder = JSONDecoder()
+        if let event = try? decoder.decode(BoardEvent.self, from: line) { self = event; return }
+        let text = String(decoding: line, as: UTF8.self)
+        let half = /(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|(\\[^u])|(\\u[dD][89a-fA-F][0-9a-fA-F]{2})/
+        let whole = text.replacing(half) { $0.output.3 == nil ? String($0.output.0) : #"\uFFFD"# }
+        guard whole != text, let event = try? decoder.decode(BoardEvent.self, from: Data(whole.utf8)) else { return nil }
+        self = event
+    }
 }

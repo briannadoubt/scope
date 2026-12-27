@@ -73,9 +73,11 @@
 		C390000000000000000000B3 /* BoardState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000B1 /* BoardState.swift */; };
 		C390000000000000000000C2 /* LocalBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000C1 /* LocalBoard.swift */; };
 		C391000000000000000000C2 /* LockedBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000C1 /* LockedBoard.swift */; };
+		C391000000000000000000A2 /* LockedJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000A1 /* LockedJSON.swift */; };
 		C391000000000000000000B2 /* BoardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000B1 /* BoardSync.swift */; };
 		C390000000000000000000C3 /* LocalBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000C1 /* LocalBoard.swift */; };
 		C391000000000000000000C3 /* LockedBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000C1 /* LockedBoard.swift */; };
+		C391000000000000000000A3 /* LockedJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000A1 /* LockedJSON.swift */; };
 		C391000000000000000000B3 /* BoardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000B1 /* BoardSync.swift */; };
 		C390000000000000000000D2 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000D1 /* WelcomeView.swift */; };
 		C390000000000000000000E2 /* LocalBoardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000E1 /* LocalBoardTests.swift */; };
@@ -165,6 +167,7 @@
 		C390000000000000000000B1 /* BoardState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardState.swift; sourceTree = "<group>"; };
 		C390000000000000000000C1 /* LocalBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBoard.swift; sourceTree = "<group>"; };
 		C391000000000000000000C1 /* LockedBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedBoard.swift; sourceTree = "<group>"; };
+		C391000000000000000000A1 /* LockedJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedJSON.swift; sourceTree = "<group>"; };
 		C391000000000000000000B1 /* BoardSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardSync.swift; sourceTree = "<group>"; };
 		C390000000000000000000D1 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		C390000000000000000000E1 /* LocalBoardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBoardTests.swift; sourceTree = "<group>"; };
@@ -384,6 +387,7 @@
 				C390000000000000000000B1 /* BoardState.swift */,
 				C390000000000000000000C1 /* LocalBoard.swift */,
 				C391000000000000000000C1 /* LockedBoard.swift */,
+				C391000000000000000000A1 /* LockedJSON.swift */,
 				C391000000000000000000B1 /* BoardSync.swift */,
 			);
 			path = Local;
@@ -539,6 +543,7 @@
 				C390000000000000000000B3 /* BoardState.swift in Sources */,
 				C390000000000000000000C3 /* LocalBoard.swift in Sources */,
 				C391000000000000000000C3 /* LockedBoard.swift in Sources */,
+				C391000000000000000000A3 /* LockedJSON.swift in Sources */,
 				C391000000000000000000B3 /* BoardSync.swift in Sources */,
 				23C217148172221B4B900580 /* ScopeWatchApp.swift in Sources */,
 				0B2A44E9AE5DCEAEAD8CA7AC /* WatchViews.swift in Sources */,
@@ -571,6 +576,7 @@
 				C390000000000000000000B2 /* BoardState.swift in Sources */,
 				C390000000000000000000C2 /* LocalBoard.swift in Sources */,
 				C391000000000000000000C2 /* LockedBoard.swift in Sources */,
+				C391000000000000000000A2 /* LockedJSON.swift in Sources */,
 				C391000000000000000000B2 /* BoardSync.swift in Sources */,
 				C390000000000000000000D2 /* WelcomeView.swift in Sources */,
 				37CCE29C5AC17F89D8D743A5 /* AppStore.swift in Sources */,

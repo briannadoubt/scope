@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 
 import { createTempScope } from './helpers.js';
-import { Device, LockedBoard } from '../src/locked-board.js';
+import { Device, LockedBoard, keyInfo, lock, versionToKeep } from '../src/locked-board.js';
 import { makeEvent, nextStamp } from '../src/event-schema.js';
 import { replayInto } from '../src/replay.js';
 import { listTickets } from '../src/repo.js';
@@ -24,7 +24,9 @@ async function phone(name, other) {
     phone.take();
     return made;
   };
-  phone.take = () => { for (const [id, text] of phone.board.changes) if (!phone.log.has(id)) phone.log.set(id, text); };
+  phone.take = () => {
+    for (const [id, text] of phone.board.changes) phone.log.set(id, versionToKeep(text, phone.log.get(id) ?? text));
+  };
   phone.hear = async (packets) => { const refused = await phone.board.receive(packets); phone.take(); return refused; };
   return phone;
 }
@@ -39,6 +41,18 @@ async function meet(...phones) {
   }
 }
 
+/** Opens a packet made for a test, to change something in it. */
+async function read(packet, key, board) {
+  const crypto = await import('node:crypto');
+  const header = packet.subarray(0, 49);
+  const made = Buffer.from(crypto.hkdfSync('sha256', key, header.subarray(17), Buffer.concat([
+    Buffer.from('scope packet v1\0'), Buffer.from(board, 'hex'),
+  ]), 44));
+  const cipher = crypto.createDecipheriv('aes-256-gcm', made.subarray(0, 32), made.subarray(32)).setAAD(header).setAuthTag(packet.subarray(-16));
+  const inside = Buffer.concat([cipher.update(packet.subarray(49, -16)), cipher.final()]);
+  return inside.subarray(68, 68 + inside.readUInt32BE(64)).toString();
+}
+
 function random(seed) {
   let state = seed;
   return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 2 ** 32; };
@@ -51,7 +65,7 @@ function shuffled(items, next) {
 test('the shared packets open the same way everywhere', async (t) => {
   const folder = new URL('./locked-sync/', import.meta.url);
   const files = readdirSync(folder).filter((name) => name.endsWith('.json'));
-  assert.ok(files.length >= 2);
+  assert.ok(files.length >= 3);
   for (const file of files) {
     const example = JSON.parse(readFileSync(new URL(file, folder), 'utf8'));
     for (const viewer of example.viewers) {
@@ -119,14 +133,15 @@ test('an altered packet is refused, wherever it was altered', async () => {
   assert.deepEqual(ids(ben.board), ['a']);
 });
 
-test('a packet for one board is refused on another', async () => {
+test('a packet for one board is refused on another, even with the same key', async () => {
   const ana = await phone('Ana');
-  ana.write(line('a'));
-  await ana.send();
-  const other = await LockedBoard.start(ana.device);
-  await other.receive(ana.board.packets);
-  assert.deepEqual(ids(other), []);
-  assert.deepEqual(other.members, [ana.device.id]);
+  const other = await phone('Ana’s other board');
+  const { welcome } = ana.board;
+  const key = await ana.device.open(welcome.sealed, keyInfo(welcome.board, ana.device.id), Buffer.from(welcome.key, 'hex'));
+  const body = Buffer.from(`{"device":"${ana.device.id}","number":2,"previous":null}`);
+  const make = (board) => lock(body, { key, board, device: ana.device });
+  assert.equal(await ana.hear([make(other.board.id)]), 1);
+  assert.equal(await ana.hear([make(ana.board.id)]), 0);
 });
 
 test('someone who was never added can’t open a board or join it', async () => {
@@ -134,10 +149,13 @@ test('someone who was never added can’t open a board or join it', async () => 
   ana.write(line('a'));
   await ana.send();
   const eve = Device.make();
-  await assert.rejects(LockedBoard.open({ device: eve, welcome: ana.board.welcome }), /another device/);
-  // Even holding the first key, a device nobody added can't write.
-  const { welcome } = await (await phone('Ana’s copy')).board.add(eve.card);
-  await assert.rejects((await LockedBoard.open({ device: eve, welcome })).add(Device.make().card));
+  const { welcome } = ana.board;
+  await assert.rejects(LockedBoard.open({ device: eve, welcome }), /another device/);
+  // Even with the first key, a device nobody added is not listened to.
+  const key = await ana.device.open(welcome.sealed, keyInfo(welcome.board, ana.device.id), Buffer.from(welcome.key, 'hex'));
+  const about = { device: eve.id, number: 1, previous: null, add: [eve.card], remove: [{ device: ana.device.id, last: 0 }] };
+  await ana.hear([lock(Buffer.from(`${JSON.stringify(about)}\n${line('evil')}`), { key, board: welcome.board, device: eve })]);
+  assert.deepEqual([ana.board.members, ana.board.removed, ids(ana.board)], [[ana.device.id], [], ['a']]);
 });
 
 test('every device’s keys are saved whole', () => {
@@ -196,6 +214,130 @@ test('two removals at once leave one key that neither removed device has', async
   await ben.hear(ana.board.packets);
   await dee.hear(ana.board.packets);
   assert.deepEqual([ana, cat, ben, dee].map((p) => ids(p.board)), [['new'], ['new'], [], []]);
+});
+
+test('nobody locks with a key a removed device could have', async () => {
+  // Ben, not knowing he is out, removes Cat and makes a key. Cat still gets Ana's.
+  const ana = await phone('Ana');
+  const [ben, cat, dee] = [await phone('Ben', ana), await phone('Cat', ana), await phone('Dee', ana)];
+  await meet(ana, ben, cat, dee);
+  await ana.board.remove(ben.device.id);
+  await ben.board.remove(cat.device.id);
+  await meet(ana, ben, cat, dee);
+  for (const phone of [ana, dee]) {
+    phone.write(line(`new-${phone.name}`));
+    await meet(ana, ben, cat, dee);
+  }
+  assert.deepEqual([ana, dee, ben, cat].map((p) => ids(p.board)), [['new-Ana', 'new-Dee'], ['new-Ana', 'new-Dee'], [], []]);
+});
+
+test('a removed device’s own keys are never used, however many it hands out', async () => {
+  for (let round = 0; round < 6; round += 1) {
+    const ana = await phone('Ana');
+    const [ben, cat] = [await phone('Ben', ana), await phone('Cat', ana)];
+    await meet(ana, ben, cat);
+    const twins = [];
+    for (let n = 0; n < 4; n += 1) {
+      // Each removes Cat and makes a key for Ana, going by packets Ben kept to himself.
+      const twin = await LockedBoard.open({ device: ben.device, welcome: ben.board.welcome, packets: ben.board.packets });
+      await twin.remove(cat.device.id);
+      twins.push(...twin.packets);
+      if (n === 0) await ben.hear(twin.packets);
+    }
+    await ana.board.remove(ben.device.id);
+    await ana.hear(twins);
+    ana.write(line('one'));
+    await ana.send();
+    ana.write(line('two'));
+    await ana.send();
+    await ben.hear([...twins, ...ana.board.packets]);
+    assert.deepEqual([ids(ana.board), ids(ben.board)], [['one', 'two'], []]);
+  }
+});
+
+test('devices a removed one makes up can’t slow the others down', async () => {
+  const ana = await phone('Ana');
+  const ben = await phone('Ben', ana);
+  await meet(ana, ben);
+  const { welcome } = ben.board;
+  const key = await ben.device.open(welcome.sealed, keyInfo(welcome.board, ben.device.id), Buffer.from(welcome.key, 'hex'));
+  await ana.board.remove(ben.device.id);
+  const made = Array.from({ length: 40 }, () => Device.make());
+  const packets = [ben.device, ...made].map((device) => lock(Buffer.from(JSON.stringify({
+    device: device.id, number: device === ben.device ? 5 : 1, previous: null, add: made.map(({ card }) => card),
+  })), { key, board: welcome.board, device }));
+  const start = performance.now();
+  await ana.hear(packets);
+  assert.ok(performance.now() - start < 3000);
+  assert.deepEqual(ana.board.members, [ana.device.id]);
+});
+
+test('a key handed over broken is handed over again once that device is out', async () => {
+  const ana = await phone('Ana');
+  const [ben, cat] = [await phone('Ben', ana), await phone('Cat', ana)];
+  await meet(ana, ben, cat);
+  await ana.board.remove(cat.device.id);
+  ana.write(line('a'));
+  await ana.send();
+  await ben.hear(ana.board.packets);
+  // Ben lets Dee in with a key that doesn't open.
+  const dee = Device.make();
+  const { welcome } = ben.board;
+  const key = await ben.device.open(welcome.sealed, keyInfo(welcome.board, ben.device.id), Buffer.from(welcome.key, 'hex'));
+  const { welcome: deesWelcome, packet } = await ben.board.add(dee.card);
+  const good = JSON.parse(await read(packet, key, welcome.board));
+  good.keys = good.keys.map((item) => ({ ...item, sealed: Buffer.alloc(113, 4).toString('base64') }));
+  const broken = lock(Buffer.from(JSON.stringify(good)), { key, board: welcome.board, device: ben.device });
+  const honest = ben.board.packets.filter((p) => !p.equals(packet));
+  const dees = await LockedBoard.open({ device: dee, welcome: deesWelcome, packets: [...honest, broken] });
+  await ana.hear([broken]);
+  await ana.send();
+  await dees.receive(ana.board.packets);
+  assert.deepEqual(ids(dees), [], 'Dee was told she has the key');
+  await ana.board.remove(ben.device.id);
+  await ana.send();
+  await dees.receive(ana.board.packets);
+  assert.deepEqual(ids(dees), ['a']);
+});
+
+test('a welcome that got lost can be made again', async () => {
+  const ana = await phone('Ana');
+  const ben = Device.make();
+  await ana.board.add(ben.card);
+  const count = ana.board.packets.length;
+  const { packet, welcome } = await ana.board.add(ben.card);
+  assert.equal(packet, null);
+  assert.equal(ana.board.packets.length, count);
+  const board = await LockedBoard.open({ device: ben, welcome, packets: ana.board.packets });
+  assert.equal(board.canSend, true);
+  await ana.board.remove(ben.id);
+  assert.equal(await ana.board.remove(ben.id), null);
+});
+
+test('a device that lost one of its own packets waits for it instead of reusing its number', async () => {
+  const ana = await phone('Ana');
+  ana.write(line('1'));
+  const [lost] = await ana.send();
+  ana.write(line('2'));
+  await ana.send();
+  const { welcome, packets } = ana.board;
+  const board = await LockedBoard.open({ device: ana.device, welcome, packets: packets.filter((p) => !p.equals(lost)) });
+  assert.equal(board.canSend, false);
+  assert.deepEqual(await board.send([line('3')]), []);
+  await board.receive([lost]);
+  assert.equal(board.canSend, true);
+});
+
+test('two versions of one change end as one, on every device', async () => {
+  for (let round = 0; round < 8; round += 1) {
+    const ana = await phone('Ana');
+    const ben = await phone('Ben', ana);
+    ana.write(line('same', { by: `ana ${round}` }));
+    ben.write(line('same', { by: `ben ${round}` }));
+    await meet(ana, ben);
+    assert.equal(ana.log.get('same'), ben.log.get('same'));
+    assert.deepEqual(await ana.send(), []);
+  }
 });
 
 test('two devices that remove each other are both out', async () => {
@@ -349,6 +491,7 @@ test('devices that come, go and miss each other always end up the same', async (
     const pick = (list) => list[Math.floor(next() * list.length)];
     const phones = [await phone('p0')];
     const written = new Map();
+    const secrets = [];
     for (let step = 0; step < 40; step += 1) {
       const one = pick(phones);
       const luck = next();
@@ -356,7 +499,10 @@ test('devices that come, go and miss each other always end up the same', async (
         const id = `s${seed}-${step}`;
         one.write(line(id));
         written.set(id, one);
-        if (next() < 0.7) await one.send();
+        if (next() < 0.7) {
+          const out = new Set(one.board.removed);
+          secrets.push([(await one.send()).at(-1), out]);
+        }
       } else if (luck < 0.85) {
         const other = pick(phones);
         await other.hear(shuffled(one.board.packets, next).filter(() => next() < 0.8));
@@ -367,6 +513,14 @@ test('devices that come, go and miss each other always end up the same', async (
       }
     }
     await meet(...phones);
+    // Whoever was out when a change was locked can't open it, with every packet there is.
+    const all = phones.flatMap((phone) => phone.board.packets);
+    for (const { device, board, name } of phones) {
+      const eager = await LockedBoard.open({ device, welcome: board.welcome, packets: all });
+      for (const [packet, out] of secrets) {
+        if (packet && out.has(device.id)) assert.ok(!eager.hasKeyFor(packet), `seed ${seed}: ${name} reads something new`);
+      }
+    }
     const here = phones.filter((phone) => phone.board.canSend);
     // Devices that are out can't read later packets, but they do know they are out.
     if (!here.length) {

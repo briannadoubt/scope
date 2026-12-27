@@ -28,6 +28,9 @@ struct LockedBoard {
     private var known: [String: Known] = [:]
     private var chains: [String: Chain] = [:]
     private var used: [String: ArraySlice<Content>] = [:]
+    private var genuine: [Content] = []
+    /// Every version of every change that counts.
+    private var sent: Set<Data> = []
 
     /// What a new device needs to open its first packets: the board's first key,
     /// sealed for that device alone.
@@ -83,7 +86,8 @@ struct LockedBoard {
         receive(packets)
     }
 
-    var packets: [Data] { held.values.map(\.bytes) }
+    /// Each device's own packets are in the order it made them.
+    var packets: [Data] { held.values.sorted { ($0.content?.number ?? 0) < ($1.content?.number ?? 0) }.map(\.bytes) }
 
     /// Takes in packets in any order. Returns how many were refused as altered or forged.
     @discardableResult
@@ -134,7 +138,6 @@ struct LockedBoard {
                 }
                 let content = packet.content!
                 if content.number == 1, let card = startingCard(content) {
-                    starter = card.id
                     learn(card, by: nil, &known)
                 }
                 guard let author = known[content.device] else { continue }
@@ -147,6 +150,7 @@ struct LockedBoard {
                     held[hash]!.isGenuine = true
                 }
                 changed = true
+                if content.number == 1, startingCard(content) != nil { starter = content.device }
                 for card in content.list("add").compactMap(DeviceKeys.Card.init(json:)) {
                     learn(card, by: (content.device, content.number), &known)
                 }
@@ -158,7 +162,7 @@ struct LockedBoard {
             }
         }
 
-        let genuine = held.values.filter(\.isGenuine).compactMap(\.content)
+        genuine = held.values.filter(\.isGenuine).compactMap(\.content)
         var last: [String: Int] = [:]
         for content in genuine {
             for item in content.list("remove") {
@@ -168,27 +172,33 @@ struct LockedBoard {
         }
         chains = Dictionary(grouping: genuine, by: \.device).mapValues(Chain.init)
         let usable = chains.reduce(into: [:]) { $0[$1.key] = min($1.value.packets.count, last[$1.key] ?? .max) }
-        func wasAdded(_ id: String, below: Set<String> = []) -> Bool {
-            id == starter || !below.contains(id) && known[id]!.addedBy.contains { by, number in
-                number <= usable[by] ?? 0 && wasAdded(by, below: below.union([id]))
-            }
-        }
-
         used = [:]
-        for id in known.keys where wasAdded(id) { used[id] = (chains[id]?.packets ?? []).prefix(usable[id] ?? 0) }
+        var added = starter.map { [$0] } ?? []
+        while let by = added.popLast() {
+            guard used[by] == nil else { continue }
+            used[by] = (chains[by]?.packets ?? []).prefix(usable[by] ?? 0)
+            for (id, device) in known where used[id] == nil && device.addedBy.contains(where: {
+                $0.device == by && $0.number <= usable[by] ?? 0
+            }) { added.append(id) }
+        }
         removed = last.keys.sorted()
         members = used.keys.filter { last[$0] == nil }.sorted()
         conflicting = chains.filter { $0.value.hasConflict }.keys.sorted()
         names = [:]
-        changes = [:]
+        sent = []
+        var kept: [String: Content.Change] = [:]
         for id in used.keys.sorted() {
             for content in used[id]! {
                 if let name = content.about["name"]?.string { names[id] = name }
-                for change in content.changes where changes[change.id] == nil { changes[change.id] = change.line }
+                for change in content.changes {
+                    sent.insert(change.hash)
+                    if kept[change.id].map({ change.hash.lexicographicallyPrecedes($0.hash) }) ?? true { kept[change.id] = change }
+                }
             }
         }
+        changes = kept.mapValues(\.line)
         var mentioned: [String: Int] = [:]
-        for content in used.values.joined() {
+        for content in members.flatMap({ used[$0]! }) {
             for (id, number) in content.about["seen"]?.object ?? [:] {
                 if let number = number.count { mentioned[id] = max(number, mentioned[id] ?? 0) }
             }
@@ -210,28 +220,34 @@ struct LockedBoard {
 
     // MARK: Sending
 
-    var canSend: Bool { members.contains(device.id) && !conflicting.contains(device.id) }
+    /// Not while some of its own packets are missing here, since it could use a number twice.
+    var canSend: Bool {
+        guard members.contains(device.id) else { return false }
+        return chains[device.id].map { !$0.hasConflict && $0.newest <= $0.packets.count } ?? true
+    }
 
     /// Locks every change in `lines` that the other devices can't have yet.
     /// Returns the new packets, which are also in `packets`.
     mutating func send(_ lines: [Data], name: String) throws -> [Data] {
         guard canSend else { return [] }
-        let waiting = lines.filter { line in
+        let unsent = lines.filter { line in
             guard let change = Content.Change(line) else { return false }
-            return changes[change.id] == nil && !Self.staysHere.contains(change.kind ?? "")
+            return !sent.contains(change.hash) && !Self.staysHere.contains(change.kind ?? "")
         }
-        let holders = holders
-        var handOver = keys.keys.sorted().flatMap { key in
-            members.filter { !(holders[key]?.contains($0) ?? false) }.map { (key, $0) }
-        }
-        var key = holders.filter { keys[$0.key] != nil && $0.value.isSubset(of: members) }.keys.min()
-        if !waiting.isEmpty, key == nil {
+        var handOver = gaps
+        var news: [String: JSONValue] = [:]
+        var key = unsent.isEmpty ? nil : cleanKey
+        if !unsent.isEmpty, key == nil {
             key = makeKey()
+            news["make"] = .array([.string(key!)])
             handOver += members.map { (key!, $0) }
         }
         var made: [Data] = []
-        if !handOver.isEmpty { made.append(try add(["keys": sealed(handOver)])) }
-        var rest = waiting[...]
+        if !handOver.isEmpty {
+            news["keys"] = try sealed(handOver)
+            made.append(try add(news))
+        }
+        var rest = unsent[...]
         while !rest.isEmpty {
             var (size, count) = (0, 0)
             while count < rest.count, count == 0 || size < Self.packetBytes {
@@ -244,43 +260,63 @@ struct LockedBoard {
         return made
     }
 
-    /// Lets another device in. The welcome is for that device; the packet tells the others.
-    mutating func add(_ card: DeviceKeys.Card) throws -> (packet: Data, welcome: Welcome) {
+    /// Lets another device in. The welcome is for that device; a packet tells the others.
+    /// For a member it only makes a new welcome, in case the first one got lost.
+    mutating func add(_ card: DeviceKeys.Card) throws -> Welcome {
         guard canSend else { throw Problem.notAMember }
-        guard known[card.id] == nil else { throw Problem.addedBefore }
         let welcome = try Self.seal(keys[welcome.key]!, board: id, for: card)
+        if members.contains(card.id) { return welcome }
+        guard known[card.id] == nil else { throw Problem.addedBefore }
         let others = try keys.keys.sorted().filter { $0 != self.welcome.key }.map { key in
             JSONValue.object(try Self.seal(keys[key]!, board: id, for: card).handedTo(card.id))
         }
-        return (try add(["add": .array([.object(card.json)]), "keys": .array(others)]), welcome)
+        _ = try add(["add": .array([.object(card.json)]), "keys": .array(others)])
+        return welcome
     }
 
     /// Shuts a device out and gives the others a new key.
-    mutating func remove(_ id: String) throws -> Data {
+    mutating func remove(_ id: String) throws {
         guard canSend else { throw Problem.notAMember }
+        if removed.contains(id) { return }
         guard members.contains(id) else { throw Problem.notOnThisBoard }
         let isThisDevice = id == device.id
         let last = used[id]!.count + (isThisDevice ? 1 : 0)
-        var handOver: [(String, String)] = []
+        var news: [String: JSONValue] = ["remove": .array([.object(["device": .string(id), "last": .int(last)])])]
         if !isThisDevice {
             let key = makeKey()
-            handOver = members.filter { $0 != id }.map { (key, $0) }
+            news["make"] = .array([.string(key)])
+            news["keys"] = try sealed(members.filter { $0 != id }.map { (key, $0) })
         }
-        return try add([
-            "remove": .array([.object(["device": .string(id), "last": .int(last)])]), "keys": sealed(handOver),
-        ])
+        _ = try add(news)
     }
 
-    /// Who has each key, going by the packets that count.
-    private var holders: [String: Set<String>] {
-        var holders = [welcome.key: Set(known.keys)]
-        for (author, contents) in used {
-            for item in contents.flatMap({ $0.list("keys") }) {
+    /// Who each key was given to, by these packets. A device that gives a key also has it.
+    private func given(_ contents: [Content]) -> [String: Set<String>] {
+        var given = [welcome.key: Set(known.keys)]
+        for content in contents {
+            for item in content.list("keys") {
                 guard let key = item["key"]?.string, let to = item["to"]?.string else { continue }
-                holders[key, default: []].formUnion([author, to])
+                given[key, default: []].formUnion([content.device, to])
             }
         }
-        return holders
+        return given
+    }
+
+    /// A key only members can have: one of them made it, and none of them gave it to anyone
+    /// who is out by now. What a removed device says about keys is never relied on, or it
+    /// could have changes locked with a key it knows.
+    private var cleanKey: String? {
+        let made = Set(members.flatMap { used[$0]! }.flatMap { $0.about["make"]?.strings ?? [] } + [welcome.key])
+        return given(genuine.filter { members.contains($0.device) })
+            .filter { made.contains($0.key) && keys[$0.key] != nil && $0.value.isSubset(of: members) }.keys.min()
+    }
+
+    /// Keys that some member hasn't been given by another member.
+    private var gaps: [(String, String)] {
+        let given = given(members.flatMap { used[$0]! })
+        return keys.keys.sorted().flatMap { key in
+            members.filter { !(given[key]?.contains($0) ?? false) }.map { (key, $0) }
+        }
     }
 
     private mutating func makeKey() -> String {
@@ -326,11 +362,12 @@ struct LockedBoard {
     private struct Content {
         struct Change {
             let id: String, kind: String?, line: Data
+            /// Tells two versions of one change apart. Every device keeps the lowest.
+            let hash: Data
 
             init?(_ line: Data) {
-                guard let object = try? JSONDecoder().decode([String: JSONValue].self, from: line),
-                      let id = object["id"]?.string, !id.isEmpty else { return nil }
-                (self.id, kind, self.line) = (id, object["kind"]?.string, line)
+                guard let change = LockedJSON.change(line) else { return nil }
+                (id, kind, self.line, hash) = (change.id, change.kind, line, Data(SHA256.hash(data: line)))
             }
         }
 
@@ -341,7 +378,7 @@ struct LockedBoard {
 
         init?(body: Data, signed: Data, signature: Data) {
             let lines = body.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-            guard let about = try? JSONDecoder().decode([String: JSONValue].self, from: Data(lines[0])),
+            guard String(validating: body, as: UTF8.self) != nil, let about = LockedJSON.header(Data(lines[0])),
                   let device = about["device"]?.string, Data(hex: device)?.count == 16,
                   let number = about["number"]?.count, number >= 1 else { return nil }
             (self.about, self.device, self.number, self.signed, self.signature) = (about, device, number, signed, signature)

@@ -163,8 +163,12 @@ export function makeEvent(kind, payload, {
     evt.transactionId = transactionId;
     evt.transactionIndex = transactionIndex;
   }
-  validateEvent(evt);
-  return evt;
+  // Half an emoji, as from cutting text short, can't be read by the apps.
+  const text = JSON.stringify(evt);
+  const whole = /\\ud[89a-f]/i.test(text)
+    ? JSON.parse(text, (_key, value) => (typeof value === 'string' ? value.toWellFormed() : value)) : evt;
+  validateEvent(whole);
+  return whole;
 }
 
 /**

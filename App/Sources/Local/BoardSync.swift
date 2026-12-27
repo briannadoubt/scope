@@ -14,6 +14,8 @@ final class BoardSync {
     private(set) var locked: LockedBoard
     private let folder: URL
     private var saved: Set<String> = []
+    /// Changes from other devices that this version of Scope can't make sense of.
+    private(set) var unclearChanges = 0
 
     private struct Setup: Codable {
         /// Which Keychain item holds this device's keys for the board.
@@ -79,7 +81,7 @@ final class BoardSync {
         )
         sync.saved = Set(files.map { $0.deletingPathExtension().lastPathComponent })
         // The app may have closed between saving packets and adding their changes.
-        try board.merge(sync.locked.changes)
+        sync.unclearChanges = try board.merge(sync.locked.changes)
         return sync
     }
 
@@ -103,7 +105,7 @@ final class BoardSync {
     // MARK: Sending and receiving
 
     /// Locks everything the other devices don't have yet. The packets are saved before
-    /// they are returned, and `locked.packets` has all of them.
+    /// they are returned, and `locked.packets` has all of them. After an error, send those again.
     func packetsToSend() throws -> [Data] {
         let lines = try board.lines()
         return try change { try $0.send(lines, name: Device.kind) }
@@ -114,33 +116,42 @@ final class BoardSync {
     func receive(_ packets: [Data]) throws -> Int {
         var next = locked
         let refused = next.receive(packets)
-        try save(next.packets)
-        locked = next
-        try board.merge(next.changes)
+        try keep(next)
+        unclearChanges = try board.merge(next.changes)
         return refused
     }
 
     /// Lets another device in, and returns the welcome only that device can open.
-    func add(_ device: DeviceKeys.Card) throws -> LockedBoard.Welcome { try change { try $0.add(device).welcome } }
+    func add(_ device: DeviceKeys.Card) throws -> LockedBoard.Welcome { try change { try $0.add(device) } }
 
     /// Shuts a device out. The others get a new key, so it can't read what comes after.
-    func remove(_ device: String) throws { _ = try change { try $0.remove(device) } }
+    func remove(_ device: String) throws { try change { try $0.remove(device) } }
 
-    /// Nothing counts as made until it is saved, or its number could be used again.
     private func change<Result>(_ make: (inout LockedBoard) throws -> Result) throws -> Result {
+        // What couldn't be saved earlier goes first.
+        try save(locked.packets)
         var next = locked
         let result = try make(&next)
-        try save(next.packets)
-        locked = next
+        try keep(next)
         return result
     }
 
+    /// Goes on with these packets even if saving fails. Some may be on the disk already, and
+    /// making others with the same numbers would look like a second device with these keys.
+    private func keep(_ next: LockedBoard) throws {
+        locked = next
+        try save(next.packets)
+    }
+
+    /// In order, so that whatever happens, a packet is only here if the ones before it are.
     private func save(_ packets: [Data]) throws {
-        let new = packets.map { (name: Data(SHA256.hash(data: $0)).hex, packet: $0) }.filter { !saved.contains($0.name) }
-        guard !new.isEmpty else { return }
         let folder = Self.lockedFolder(in: folder)
-        for (name, packet) in new { try Self.write(packet, to: folder.appending(path: "\(name).packet")) }
-        saved.formUnion(new.map(\.name))
+        for packet in packets {
+            let name = Data(SHA256.hash(data: packet)).hex
+            guard !saved.contains(name) else { continue }
+            try Self.write(packet, to: folder.appending(path: "\(name).packet"))
+            saved.insert(name)
+        }
     }
 
     /// Writes a whole file that is really on the disk, or none of it.
