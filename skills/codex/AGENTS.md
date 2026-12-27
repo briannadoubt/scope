@@ -121,7 +121,8 @@ lease, and attempt ids are not interchangeable. Renew with
 `decision`, `fact`, `risk`, `blocker`, `question`, `handoff`, or `evidence`.
 After `complete`, `handoff create`, or `lease release`, stop renewing. On
 `NOT_FOUND` or `LEASE_EXPIRED`, re-read execution state instead of retrying the
-stale id. On `INVALID_ARGUMENT`, inspect `--help` or `capabilities` and correct
+stale id.
+On `LEASE_SUPERSEDED`, another device claimed the ticket first: stop work on it. On `INVALID_ARGUMENT`, inspect `--help` or `capabilities` and correct
 the request before retrying.
 
 For communication that must cross hosts or survive a restart, use stable agent

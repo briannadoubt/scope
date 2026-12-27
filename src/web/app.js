@@ -3343,7 +3343,10 @@ function renderDrawer(t) {
       <span style="color: var(--text-muted); font-family: ui-monospace, monospace;">${t.id}</span>
     </div>
     <h2 contenteditable="true" data-field="title">${escapeHtml(t.title)}</h2>
-
+    ${t.former_id ? `<div class="row">
+      <span class="label">Was</span>
+      <span class="value">${escapeHtml(t.former_id)}, until another ticket turned out to have that number first</span>
+    </div>` : ''}
     <div class="row">
       <span class="label">Status</span>
       <select data-field="status">

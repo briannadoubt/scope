@@ -149,7 +149,8 @@ Normal work-lease renewal extends the reservations. Explicit phase release
 keeps other phases; work completion, handoff, release or expiry makes all its
 allocations inactive. Stale lease handles cannot release a replacement worker's
 resources. On `LEASE_EXPIRED`, read execution state and reclaim work if
-appropriate; never retry the old lease ID. The wrapper must stop or fence
+appropriate; never retry the old lease ID. On `LEASE_SUPERSEDED`, an agent on
+another device claimed the ticket first: stop work on it. The wrapper must stop or fence
 expired execution before another process uses the physical resource. Expiry is
 not evidence that an engine process has exited.
 

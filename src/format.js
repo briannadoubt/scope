@@ -112,6 +112,7 @@ export function ticketDetail(t, { children, relations, comments, artifacts, prog
       t.assignee ? `   ${chalk.gray('assignee:')} ${t.assignee}` : ''
     }`
   );
+  if (t.former_id) lines.push(`${chalk.gray('was:')}      ${t.former_id}, until another ticket turned out to have that number first`);
   if (t.parent_id) lines.push(`${chalk.gray('epic:')}     ${t.parent_id}`);
   if (t.branch) lines.push(`${chalk.gray('branch:')}   ${t.branch}`);
   if (t.pr_url) lines.push(`${chalk.gray('pr:')}       ${t.pr_url}`);

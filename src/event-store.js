@@ -29,7 +29,9 @@ import {
   UnsupportedEventVersionError,
   validateEvent,
   compareEvents,
+  latestStamp,
   makeEvent,
+  nextStamp,
 } from './event-schema.js';
 import { ulid } from './ulid.js';
 import { workspaceEventsDir } from './workspace-storage.js';
@@ -126,7 +128,7 @@ export function appendTransaction(dir, events, { actor = null, model = null } = 
   const commit = makeEvent(
     'transaction.commit',
     { transactionId, eventIds: members.map((event) => event.id) },
-    { actor: actor || members[0].actor, model: model || members[0].model }
+    { actor: actor || members[0].actor, model: model || members[0].model, hlc: nextStamp(latestStamp(members)) }
   );
   eventStoreFailpoint('before-commit');
   appendEvent(dir, commit);

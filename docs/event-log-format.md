@@ -64,7 +64,9 @@ Rules:
   version 3. Phase-resource reservations require a version-3 reader.
   Readers reject a newer `v` with `UNSUPPORTED_EVENT_FORMAT` and an actionable
   upgrade message rather than treating valid future data as corruption or
-  silently projecting an incomplete workspace.
+  silently projecting an incomplete workspace. An unknown `kind` in a version we
+  do read gets the same error: the change stays in the log, or on the hub, and
+  is applied after the upgrade.
 
 ## Reader compatibility and upgrades
 
@@ -90,12 +92,21 @@ Replay (SCP-109) and conflict resolution (SCP-110) require a *total* order that
 every peer computes identically from the same set of events:
 
 ```
-compareEvents(a, b) = byHlc(a.hlc, b.hlc)       // when both carry an HLC
-                   ?? byTimestamp(a.ts, b.ts)   // legacy / compatibility order
+stamp(e)            = e.hlc ?? `${millis(e.ts)}-000000`   // 13 digits, then 6
+compareEvents(a, b) = byStamp(stamp(a), stamp(b))
+                   ?? byTimestamp(a.ts, b.ts)
                    ?? byId(a.id, b.id)           // globally unique tiebreak
 ```
 
-`ts` first means "the most recent intent wins". The ULID `id` breaks ties: it is
+Every event has a stamp, so any two are compared the same way. Comparing by `hlc`
+only when both events have one is **not** a consistent order: three events could
+sort three different ways depending on arrival.
+
+A new event's stamp is later than every stamp its board already holds: the
+current time, or one more than the latest stamp if that is ahead. So an edit
+always beats what its author could already see, even if their clock is slow.
+
+The latest stamp first means "the most recent intent wins". The ULID `id` breaks ties: it is
 globally unique (so the comparator never returns "equal" for distinct events)
 *and* monotonic within a process (so two events a peer produced in the same
 millisecond still sort in the order they happened). `actor` is deliberately
@@ -107,6 +118,23 @@ order after `ts`, nothing more is needed.
 HLCs reduce ambiguity within a producer but do not pretend disconnected clocks
 are synchronized. `baseRevision` supplies the missing causal signal for edits
 that matter: agents see a conflict instead of silently mistaking LWW for intent.
+
+`test/convergence/*.json` holds small logs and the exact board each must produce.
+Every implementation of replay has to pass them with the events in any order.
+
+## Two claims on one ticket
+
+Agents on two computers that are apart can both claim a ticket. After a sync, the
+claim with the earliest `claimedAt` stands (then the lowest `leaseId`), and a claim
+made while it was still held is superseded. A lease is held until it is released
+or expires, whichever is first. The superseded agent gets `LEASE_SUPERSEDED` when
+it next renews, finishes or hands off, and must stop work on that ticket.
+
+## Two tickets with one number
+
+The later `ticket.create` is given the next free number. The ticket's
+`former_id` says what it was called before, and searching for the old number
+finds both.
 
 ## On-disk layout
 

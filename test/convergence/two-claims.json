@@ -1,0 +1,175 @@
+{
+  "about": "ben-agent claims while ana-agent holds the ticket: ana-agent keeps it. On the second ticket the first claim had already ended, so the later claim holds it.",
+  "now": "2026-12-01T10:00:30.000Z",
+  "events": [
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000001",
+      "ts": "2026-12-01T10:00:00.000Z",
+      "actor": "ana",
+      "kind": "workspace.init",
+      "payload": {
+        "key": "TST",
+        "name": "Test"
+      }
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000002",
+      "ts": "2026-12-01T10:00:01.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "number": 1,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "Claimed twice",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119201000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000003",
+      "ts": "2026-12-01T10:00:02.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "number": 2,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "Claimed again after a release",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119202000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000004",
+      "ts": "2026-12-01T10:00:10.000Z",
+      "actor": "ana-agent",
+      "kind": "agent.lease.claim",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "leaseId": "01KDFX00000000000000000701",
+        "agent": "ana-agent",
+        "capabilities": [],
+        "files": [],
+        "worktree": null,
+        "branch": null,
+        "baseSha": null,
+        "claimedAt": "2026-12-01T10:00:10.000Z",
+        "expiresAt": "2026-12-01T10:00:50.000Z"
+      },
+      "hlc": "1796119210000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000005",
+      "ts": "2026-12-01T10:00:12.000Z",
+      "actor": "ben-agent",
+      "kind": "agent.lease.claim",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "leaseId": "01KDFX00000000000000000700",
+        "agent": "ben-agent",
+        "capabilities": [],
+        "files": [],
+        "worktree": null,
+        "branch": null,
+        "baseSha": null,
+        "claimedAt": "2026-12-01T10:00:12.000Z",
+        "expiresAt": "2026-12-01T10:00:55.000Z"
+      },
+      "hlc": "1796119212000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000006",
+      "ts": "2026-12-01T10:00:10.000Z",
+      "actor": "ana-agent",
+      "kind": "agent.lease.claim",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "leaseId": "01KDFX00000000000000000702",
+        "agent": "ana-agent",
+        "capabilities": [],
+        "files": [],
+        "worktree": null,
+        "branch": null,
+        "baseSha": null,
+        "claimedAt": "2026-12-01T10:00:10.000Z",
+        "expiresAt": "2026-12-01T10:00:50.000Z"
+      },
+      "hlc": "1796119210000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000007",
+      "ts": "2026-12-01T10:00:14.000Z",
+      "actor": "ana-agent",
+      "kind": "agent.lease.release",
+      "payload": {
+        "leaseId": "01KDFX00000000000000000702",
+        "releasedAt": "2026-12-01T10:00:14.000Z",
+        "reason": "released"
+      },
+      "hlc": "1796119214000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000008",
+      "ts": "2026-12-01T10:00:16.000Z",
+      "actor": "ben-agent",
+      "kind": "agent.lease.claim",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "leaseId": "01KDFX00000000000000000703",
+        "agent": "ben-agent",
+        "capabilities": [],
+        "files": [],
+        "worktree": null,
+        "branch": null,
+        "baseSha": null,
+        "claimedAt": "2026-12-01T10:00:16.000Z",
+        "expiresAt": "2026-12-01T10:00:55.000Z"
+      },
+      "hlc": "1796119216000-000000"
+    }
+  ],
+  "board": {
+    "tickets": [
+      {
+        "id": "TST-1",
+        "former_id": null,
+        "title": "Claimed twice",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "comments": [],
+        "held_by": "ana-agent"
+      },
+      {
+        "id": "TST-2",
+        "former_id": null,
+        "title": "Claimed again after a release",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "comments": [],
+        "held_by": "ben-agent"
+      }
+    ],
+    "relations": []
+  }
+}

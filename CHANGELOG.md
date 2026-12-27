@@ -6,6 +6,18 @@
 
 - **Android app** in `Android/`, matching the iOS app. Build it from source for now.
 
+### Changed
+
+- **Every device builds the same board**, whatever order changes arrive in. Before,
+  boards mixing old and new changes could be put in different orders.
+- A new change always counts as later than everything its board already holds, even
+  if this device's clock is slow.
+- When agents on two computers claim one ticket while apart, the earlier claim
+  stands and the other agent is told to stop (`LEASE_SUPERSEDED`).
+- A ticket that had to be renumbered shows its old number, and searching for the
+  old number finds it.
+- A change made by a newer Scope asks you to upgrade instead of being called corrupt.
+
 ## 0.11.0
 
 ### Added

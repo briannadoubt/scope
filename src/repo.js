@@ -1,7 +1,7 @@
-import { nowIso, nextTicketId, recordHistory, getWorkspace, bumpMeta, setMeta } from './db.js';
+import { nowIso, nextTicketId, recordHistory, getWorkspace, bumpMeta, getMeta, setMeta } from './db.js';
 import { emitChange as publishChange } from './events.js';
 import { ulid } from './ulid.js';
-import { makeEvent, formatActor, ARTIFACT_MAX_BYTES } from './event-schema.js';
+import { makeEvent, formatActor, latestStamp, nextStamp, ARTIFACT_MAX_BYTES } from './event-schema.js';
 import { appendEvent, appendTransaction, eventsDirForDb, readAllEvents } from './event-store.js';
 import { replayInto } from './replay.js';
 import {
@@ -97,7 +97,12 @@ function atomicMutation(db, operation, { ifRevision = mutationContext?.ifRevisio
  * be flushed atomically after the transaction commits.
  */
 function emit(db, kind, payload, actor, model = null) {
+  // Stamp it after everything this board holds. A cache built by an older version doesn't say.
+  const latest = getMeta(db, 'last_stamp') ?? latestStamp(readAllEvents(eventsDirForDb(db)));
+  const hlc = nextStamp(latest || null);
+  setMeta(db, 'last_stamp', hlc);
   const evt = makeEvent(kind, payload, {
+    hlc,
     actor: actorOf(actor), model: model || undefined, baseRevision: pendingBaseRevision || undefined,
     requestId: mutationContext?.requestId,
     requestCommand: mutationContext?.requestCommand,
@@ -438,7 +443,18 @@ export function createTicket(
 export function getTicket(db, id) {
   const row = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
   if (!row) return null;
-  return hydrateTicket(row);
+  return withFormerIds(db, [hydrateTicket(row)])[0];
+}
+
+/**
+ * Two devices that were apart can give two tickets the same number. One is renumbered; add
+ * `former_id` to it, so links and commits that use the old number can still be understood.
+ */
+function withFormerIds(db, tickets) {
+  const numbers = safeParseJson(getMeta(db, 'renumbered'), {});
+  if (!Object.keys(numbers).length) return tickets;
+  return tickets.map((t) => (numbers[t.uid] === undefined ? t
+    : { ...t, former_id: `${t.id.slice(0, t.id.lastIndexOf('-'))}-${numbers[t.uid]}` }));
 }
 
 function hydrateTicket(row) {
@@ -484,7 +500,7 @@ export function listTickets(db, { type, status, parentId, assignee } = {}) {
   const sql = `SELECT * FROM tickets ${
     where.length ? 'WHERE ' + where.join(' AND ') : ''
   } ORDER BY COALESCE(rank, number), number`;
-  return db.prepare(sql).all(...params).map(hydrateTicket);
+  return withFormerIds(db, db.prepare(sql).all(...params).map(hydrateTicket));
 }
 
 /** Default / maximum result counts for search. */
@@ -570,8 +586,19 @@ export function searchTickets(db, query, { limit } = {}) {
   const exact = exactTicketRef(db, query);
   if (exact) {
     results = [exact, ...results.filter((t) => t.id !== exact.id)];
-    if (results.length > n) results = results.slice(0, n);
   }
+  // Then any ticket that used to have that number.
+  const number = /^(?:[A-Za-z][A-Za-z0-9]*-)?(\d+)$/.exec(String(query).trim())?.[1];
+  if (number) {
+    const numbers = safeParseJson(getMeta(db, 'renumbered'), {});
+    const former = Object.keys(numbers).filter((uid) => numbers[uid] === Number(number))
+      .map((uid) => db.prepare('SELECT * FROM tickets WHERE uid = ?').get(uid)).filter(Boolean)
+      .map(hydrateTicket).filter((t) => t.id !== exact?.id);
+    const ids = new Set(former.map((t) => t.id));
+    results = [...(exact ? [exact] : []), ...former,
+      ...results.filter((t) => t.id !== exact?.id && !ids.has(t.id))];
+  }
+  results = withFormerIds(db, results.slice(0, n));
   return results;
 }
 

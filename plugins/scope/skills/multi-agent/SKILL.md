@@ -36,7 +36,8 @@ The valid discovery types are `decision`, `fact`, `risk`, `blocker`,
 are not interchangeable. After `complete`, `handoff create`, or
 `lease release`, stop renewing the lease. If renewal returns `NOT_FOUND` or
 `LEASE_EXPIRED`, re-read the ticket's execution state and never retry the stale
-id. If a mutation returns `INVALID_ARGUMENT`, inspect its `--help` or
+id.
+On `LEASE_SUPERSEDED`, another device claimed the ticket first: stop work on it. If a mutation returns `INVALID_ARGUMENT`, inspect its `--help` or
 `capabilities` and correct the request rather than repeating it unchanged.
 
 ## Native host subagents

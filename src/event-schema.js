@@ -87,6 +87,44 @@ export const EVENT_KINDS = Object.freeze([
  * @param {number} [opts.ms] - epoch ms for the ULID; defaults to Date.parse(ts) or now
  * @returns {object} the event
  */
+/** The stamp an event sorts by. Events from before stamps existed get one from their recorded time. */
+export function eventStamp(event) {
+  return event.hlc || `${String(Date.parse(event.ts)).padStart(13, '0')}-000000`;
+}
+
+/** The latest stamp among events, or null when there are none. */
+export function latestStamp(events) {
+  let latest = null;
+  for (const event of events) {
+    const stamp = eventStamp(event);
+    if (latest === null || stamp > latest) latest = stamp;
+  }
+  return latest;
+}
+
+const MAX_STAMP_MS = 9_999_999_999_999;
+const MAX_STAMP_COUNT = 999_999;
+
+/**
+ * The stamp for a new event, given the latest one its board already holds. Always later than
+ * `previous`, even if this device's clock is behind the one that wrote it, so an edit beats
+ * everything its author could already see.
+ */
+export function nextStamp(previous, ms = Date.now()) {
+  const [previousMs, previousCount] = previous ? previous.split('-').map(Number) : [0, 0];
+  let time = ms;
+  let count = 0;
+  if (previous && previousMs >= ms) {
+    time = previousMs;
+    count = previousCount + 1;
+    if (count > MAX_STAMP_COUNT) {
+      // The format has room for a million changes per millisecond, and a last millisecond.
+      if (time < MAX_STAMP_MS) { time += 1; count = 0; } else count = MAX_STAMP_COUNT;
+    }
+  }
+  return `${String(time).padStart(13, '0')}-${String(count).padStart(6, '0')}`;
+}
+
 let lastHlcMs = 0;
 let lastHlcCounter = 0;
 
@@ -143,10 +181,12 @@ export function formatActor(actor, model) {
 class EventValidationError extends Error {}
 
 class UnsupportedEventVersionError extends EventValidationError {
-  constructor(version) {
+  constructor(version, kind = null) {
     const supported = SUPPORTED_EVENT_FORMAT_VERSIONS.join(', ');
     super(
-      `Unsupported event format version ${JSON.stringify(version)}. ` +
+      (kind === null
+        ? `Unsupported event format version ${JSON.stringify(version)}. `
+        : `Unsupported event: unknown kind ${JSON.stringify(kind)}. A newer Scope may have written it. `) +
       `This Scope build reads versions ${supported} and writes version ${EVENT_FORMAT_VERSION}. ` +
       'Upgrade Scope before opening or syncing this workspace.'
     );
@@ -211,7 +251,9 @@ export function validateEvent(evt) {
     if (!Number.isInteger(evt.transactionIndex) || evt.transactionIndex < 0)
       fail('transactionIndex must be a non-negative integer');
   }
-  if (!EVENT_KINDS.includes(evt.kind)) fail(`unknown kind ${JSON.stringify(evt.kind)}`);
+  if (!isNonEmptyStr(evt.kind)) fail('missing kind');
+  // Not corruption: a newer Scope may have written it. Keep it and ask for an upgrade.
+  if (!EVENT_KINDS.includes(evt.kind)) throw new UnsupportedEventVersionError(evt.v, evt.kind);
   if (!evt.payload || typeof evt.payload !== 'object') fail('missing payload');
   validatePayload(evt.kind, evt.payload);
   return evt;
@@ -448,8 +490,11 @@ function validateFieldValue(field, value) {
 /* ------------------------ canonical order ------------------------ */
 
 /**
- * Canonical total order over events. Primary: wall-clock `ts` (most recent
- * intent wins). Tiebreak: the globally-unique ULID `id`, which is monotonic
+ * Canonical total order over events. Primary: the stamp (`hlc`, or one made
+ * from `ts` for older events), so every pair is compared the same way. Falling
+ * back to `ts` only when one side has no `hlc` is not a consistent order: three
+ * mixed events could sort three ways depending on arrival (SCP-397). Then `ts`.
+ * Tiebreak: the globally-unique ULID `id`, which is monotonic
  * within a process — so two events a peer produced in the same millisecond
  * still sort in creation order. `id` alone is a complete total order after
  * `ts` (it is unique), so no further tiebreak is needed; `actor` is
@@ -460,7 +505,9 @@ function validateFieldValue(field, value) {
  * (SCP-110).
  */
 export function compareEvents(a, b) {
-  if (a.hlc && b.hlc && a.hlc !== b.hlc) return a.hlc < b.hlc ? -1 : 1;
+  const stampA = eventStamp(a);
+  const stampB = eventStamp(b);
+  if (stampA !== stampB) return stampA < stampB ? -1 : 1;
   if (a.ts !== b.ts) return a.ts < b.ts ? -1 : 1;
   if (a.id !== b.id) return a.id < b.id ? -1 : 1;
   return 0;
