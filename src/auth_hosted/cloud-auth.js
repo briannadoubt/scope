@@ -38,7 +38,7 @@ import {
   pollDeviceGrant,
 } from './device-auth.js';
 import { listGrants, revokeGrant } from './oauth-store.js';
-import { upsertAccount, listMemberships } from './membership.js';
+import { findAccount, upsertAccount, listMemberships } from './membership.js';
 import { createProjectBoard } from './tenant-board.js';
 import { githubConfigured, buildGithubAuthUrl, handleGithubCallback } from './github.js';
 import { oidcConfigured, buildAuthUrl, discover, handleCallback } from './oidc.js';
@@ -121,6 +121,38 @@ function jwtSecretSet() {
  */
 export function hostedAuthEnabled(cloud) {
   return !!cloud && pgConfigured() && jwtSecretSet();
+}
+
+/**
+ * True when anyone may create an account. SCOPE_SIGNUPS=invite limits new accounts to people
+ * with an invite; people who already have an account can always sign in. A value we don't
+ * recognize counts as closed, so a typo never opens a hub.
+ */
+export function signupsOpen() {
+  const value = (process.env.SCOPE_SIGNUPS || 'open').trim().toLowerCase();
+  return value === 'open';
+}
+
+/**
+ * Create an account for someone holding an invite, and use the invite, as one step. Returns the
+ * account id, or null (with nothing saved) when the invite is missing, used, revoked or expired.
+ */
+async function createInvitedAccount(pool, identity, invite) {
+  if (!invite) return null;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const accountId = await upsertAccount(client, identity);
+    await acceptInvite(client, invite, accountId);
+    await client.query('COMMIT');
+    return accountId;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (e.code === 'INVITE_INVALID' || e.code === 'INVITE_EXPIRED') return null;
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /** True when an interactive login provider is configured. */
@@ -285,9 +317,30 @@ async function issueSession(pool, res, accountId) {
  * both the un-provisioned production hub and the local cloud preview.
  */
 function signinUnavailablePage() {
+  return noticePage({
+    title: 'Sign-in not enabled',
+    heading: "Sign-in isn't enabled on this hub yet",
+    body: `This Scope hub is running without an identity provider configured.
+     GitHub sign-in turns on once the hub has Postgres, a session secret, and a
+     GitHub OAuth app set up.`,
+  });
+}
+
+/** Shown to someone without an account when the hub only accepts invited people. */
+function signupsClosedPage() {
+  return noticePage({
+    title: 'Invite only',
+    heading: 'This hub is invite only',
+    body: `No account was created for you. If someone invited you, open their invite link again,
+     or ask them for a new one: each link works once and expires. You can also run your own hub.`,
+  });
+}
+
+/** A styled full-page notice. Callers pass fixed text only; nothing here is escaped. */
+function noticePage({ title, heading, body }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign-in not enabled — Scope</title>
+<title>${title} — Scope</title>
 <style>
   :root { --bg:#0d1117; --text:#e6edf3; --muted:#8b949e; --accent:#2f81f7; --border:#30363d; }
   html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
@@ -305,10 +358,8 @@ function signinUnavailablePage() {
 </style></head>
 <body><div class="wrap"><div class="card">
   <div class="mark">◆</div>
-  <h1>Sign-in isn't enabled on this hub yet</h1>
-  <p>This Scope hub is running without an identity provider configured.
-     GitHub sign-in turns on once the hub has Postgres, a session secret, and a
-     GitHub OAuth app set up.</p>
+  <h1>${heading}</h1>
+  <p>${body}</p>
   <a class="btn" href="/">Back to home</a>
   <div><a class="alt" href="/docs/self-hosting">Read the self-hosting docs →</a></div>
 </div></div></body></html>`;
@@ -426,7 +477,20 @@ export function publicAuthRouter({ pool, appPath = '/app' }) {
       if (identity.emailVerified !== true) {
         return res.status(403).json({ error: 'your provider email is not verified; verify it and retry' });
       }
-      const accountId = await upsertAccount(pool, identity);
+      const invite = safeInviteCode(cookies[INVITE_COOKIE]);
+      if (invite) appendCookie(res, cookie(INVITE_COOKIE, '', { clear: true }));
+
+      // Invite-only hub: a newcomer needs a working invite, which is used up right here. That
+      // makes them a member of the board they were invited to, so they don't get one of their own.
+      let accountId;
+      let inviteUsed = false;
+      if (!signupsOpen() && !(await findAccount(pool, identity))) {
+        accountId = await createInvitedAccount(pool, identity, invite);
+        if (!accountId) return res.status(403).type('html').send(signupsClosedPage());
+        inviteUsed = true;
+      } else {
+        accountId = await upsertAccount(pool, identity);
+      }
 
       // First login with no project: provision a real, served project BOARD
       // (project row + owner membership + seeded workspace.init), not an
@@ -444,9 +508,7 @@ export function publicAuthRouter({ pool, appPath = '/app' }) {
       // If they arrived via an invite link, redeem it now (SCP-228) so they land
       // directly on the shared board. Best-effort: a stale/used invite just drops
       // them on their own board instead of erroring the whole sign-in.
-      const invite = safeInviteCode(cookies[INVITE_COOKIE]);
-      if (invite) {
-        appendCookie(res, cookie(INVITE_COOKIE, '', { clear: true }));
+      if (invite && !inviteUsed) {
         try { await acceptInvite(pool, invite, accountId); } catch { /* invalid/expired — ignore */ }
       }
 

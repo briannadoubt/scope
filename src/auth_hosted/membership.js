@@ -28,6 +28,17 @@ export function roleSatisfies(have, need) {
 
 /* ------------------------------- accounts ------------------------------- */
 
+/** The account an identity belongs to, or null. Prefers the provider's id over the email. */
+export async function findAccount(pool, { email, provider = null, providerSub = null } = {}) {
+  if (provider && providerSub) {
+    const byProvider = (await pool.query(
+      'SELECT id FROM accounts WHERE provider=$1 AND provider_sub=$2', [provider, providerSub]
+    )).rows[0];
+    if (byProvider) return byProvider;
+  }
+  return (await pool.query('SELECT id FROM accounts WHERE lower(email)=lower($1)', [email])).rows[0] || null;
+}
+
 /**
  * Upsert a human account by (provider, provider_sub) or email. Returns the
  * account id (the JWT `sub`). Used by the OIDC callback (SCP-129).
@@ -35,16 +46,7 @@ export function roleSatisfies(have, need) {
 export async function upsertAccount(pool, { email, name = null, provider = null, providerSub = null, now } = {}) {
   if (!email) throw new Error('upsertAccount: email required');
   const ts = nowIso(now);
-  // Prefer matching on the OIDC identity; fall back to email.
-  let existing = null;
-  if (provider && providerSub) {
-    existing = (await pool.query(
-      'SELECT id FROM accounts WHERE provider=$1 AND provider_sub=$2', [provider, providerSub]
-    )).rows[0];
-  }
-  if (!existing) {
-    existing = (await pool.query('SELECT id FROM accounts WHERE lower(email)=lower($1)', [email])).rows[0];
-  }
+  const existing = await findAccount(pool, { email, provider, providerSub });
   if (existing) {
     await pool.query(
       `UPDATE accounts SET name=COALESCE($2,name), provider=COALESCE($3,provider),
