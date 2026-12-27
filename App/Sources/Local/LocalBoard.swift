@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A board kept on this device, as a file with one change per line. The file is
@@ -7,31 +8,39 @@ final class LocalBoard {
     let id: String
     private let file: URL
     private let now: () -> Date
-    private var events: [BoardEvent]
+    private var events: [BoardEvent] = []
+    /// The version kept of every change in the file, also of those only a newer app can read.
+    private var kept: [String: Data] = [:]
     /// Where the last whole line ends. Anything after it was cut off while being
     /// written, so it was never shown as saved.
-    private var end: UInt64
-    private(set) var state: BoardState
+    private var end: UInt64 = 0
+    private(set) var state = BoardState(replaying: [])
     /// Why this board can't be shown or changed, if it can't.
-    private(set) var problem: Problem?
+    var problem: Problem? { unreadable ?? (hasStarted ? nil : isShared ? .waiting : .damaged) }
+    private var unreadable: Problem?
+    private var hasStarted = false
+    /// Whether other devices have this board too, so its first change may come from them.
+    private let isShared: Bool
 
     enum Problem: LocalizedError {
-        case newerVersion, damaged
+        case newerVersion, damaged, waiting
 
         var errorDescription: String? {
             switch self {
             case .newerVersion: "A newer version of Scope changed this board. Update the app to open it. Nothing was lost."
             case .damaged: "Scope can't read part of this board's file. The file was left as it is."
+            case .waiting: "This board hasn't arrived from your other device yet."
             }
         }
     }
 
     enum EditError: LocalizedError {
-        case noTitle, notFound(String), notAnEpic(String), insideItself(String)
+        case noTitle, tooLong, notFound(String), notAnEpic(String), insideItself(String)
 
         var errorDescription: String? {
             switch self {
             case .noTitle: "A ticket needs a title."
+            case .tooLong: "That's too much text for one ticket."
             case .notFound(let id): "\(id) isn't on this board anymore."
             case .notAnEpic(let id): "\(id) isn't an epic."
             case .insideItself(let id): "\(id) can't go inside itself."
@@ -46,23 +55,16 @@ final class LocalBoard {
         self.id = id
         self.file = file
         self.now = now
-        let contents = try? Data(contentsOf: file)
-        let data = contents ?? Data()
-        let whole = data.lastIndex(of: UInt8(ascii: "\n")).map { data[...$0] } ?? Data()
-        if contents != nil, whole.isEmpty { return nil }
-        end = UInt64(whole.count)
-        events = []
-        let decoder = JSONDecoder()
-        for line in whole.split(separator: UInt8(ascii: "\n")) {
-            if let event = try? decoder.decode(BoardEvent.self, from: line) {
-                if event.isFromNewerVersion { problem = .newerVersion }
-                events.append(event)
-            } else if problem == nil {
-                let version = try? decoder.decode(Version.self, from: line).v
-                problem = (version ?? 0) > BoardEvent.formatVersion ? .newerVersion : .damaged
-            }
+        isShared = BoardSync.isSetUp(in: file.deletingLastPathComponent())
+        guard let contents = try? Data(contentsOf: file) else {
+            // It may be fine a moment later, so nothing may be written over it.
+            unreadable = .damaged
+            return
         }
-        if !events.contains(where: { $0.kind == "workspace.init" }) { problem = problem ?? .damaged }
+        let whole = Self.wholeLines(contents)
+        if whole.isEmpty, !isShared { return nil }
+        end = UInt64(whole.count)
+        for line in whole.split(separator: UInt8(ascii: "\n")) { take(Data(line)) }
         state = BoardState(replaying: events)
     }
 
@@ -70,12 +72,51 @@ final class LocalBoard {
         id = folder.lastPathComponent
         file = folder.appending(path: Self.fileName)
         self.now = now
-        events = []
-        end = 0
-        state = BoardState(replaying: [])
+        isShared = false
+        // Nothing is wrong with it: its first change is the next line.
+        hasStarted = true
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data().write(to: file, options: .withoutOverwriting)
         try record([("workspace.init", ["key": .string(key), "name": .string(name)])])
+    }
+
+    /// A board that is on another device already. It fills in as changes arrive.
+    init(joiningIn folder: URL, now: @escaping () -> Date = Date.init) throws {
+        id = folder.lastPathComponent
+        file = folder.appending(path: Self.fileName)
+        self.now = now
+        isShared = true
+        try Data().write(to: file)
+    }
+
+    private static func wholeLines(_ data: Data) -> Data {
+        data.lastIndex(of: UInt8(ascii: "\n")).map { data[...$0] } ?? Data()
+    }
+
+    /// Reads one line of the file, or notes why it can't be read. If a change has two
+    /// versions, every device keeps the same one.
+    private func take(_ line: Data) {
+        if let id = Self.id(of: line) {
+            let hash = Data(SHA256.hash(data: line))
+            if let old = kept[id] {
+                guard hash.lexicographicallyPrecedes(old) else { return }
+                events.removeAll { $0.id == id }
+            }
+            kept[id] = hash
+        }
+        if let event = BoardEvent(line: line) {
+            if event.isFromNewerVersion { unreadable = .newerVersion }
+            if event.kind == "workspace.init" { hasStarted = true }
+            events.append(event)
+        } else if unreadable == nil {
+            unreadable = Self.isNewer(line) ? .newerVersion : .damaged
+        }
+    }
+
+    private static func id(of line: Data) -> String? { LockedJSON.change(line)?.id }
+
+    private static func isNewer(_ line: Data) -> Bool {
+        (try? JSONDecoder().decode(Version.self, from: line).v).map { $0 > BoardEvent.formatVersion } ?? false
     }
 
     static let fileName = "changes.jsonl"
@@ -188,16 +229,44 @@ final class LocalBoard {
                 "transactionId": .string(group), "eventIds": .array(new.map { .string($0.id) }),
             ]))
         }
-        try save(new)
-        events += new
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let lines = try new.map(encoder.encode)
+        guard lines.allSatisfy({ $0.count <= LockedBoard.changeBytes }) else { throw EditError.tooLong }
+        try save(lines)
+        lines.forEach(take)
         state = BoardState(replaying: events)
     }
 
-    private func save(_ new: [BoardEvent]) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    /// Every change as it is written in the file, for sending to other devices.
+    func lines() throws -> [Data] {
+        guard unreadable != .damaged else { throw Problem.damaged }
+        // Only what was shown as saved.
+        return try Data(contentsOf: file).prefix(Int(end)).split(separator: UInt8(ascii: "\n")).map { Data($0) }
+    }
+
+    /// Adds changes from other devices, exactly as they were written, and skips what is
+    /// here already. Returns how many this version of Scope can't make sense of.
+    @discardableResult
+    func merge(_ changes: [String: Data]) throws -> Int {
+        var unclear = 0
+        var new: [Data] = []
+        for (id, line) in changes.sorted(by: { $0.key < $1.key }) {
+            if let old = kept[id], !Data(SHA256.hash(data: line)).lexicographicallyPrecedes(old) { continue }
+            if BoardEvent(line: line) != nil || Self.isNewer(line) { new.append(line) } else { unclear += 1 }
+        }
+        if !new.isEmpty {
+            try save(new)
+            new.forEach(take)
+            state = BoardState(replaying: events)
+        }
+        return unclear
+    }
+
+    private func save(_ new: [Data]) throws {
+        guard unreadable != .damaged else { throw Problem.damaged }
         var lines = Data()
-        for event in new { lines += try encoder.encode(event) + [UInt8(ascii: "\n")] }
+        for line in new { lines += line + [UInt8(ascii: "\n")] }
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
         try handle.truncate(atOffset: end)
@@ -242,6 +311,7 @@ struct LocalBoards {
     }
 
     func delete(_ board: LocalBoard) throws {
+        BoardSync.forgetKeys(in: root.appending(path: board.id))
         try FileManager.default.removeItem(at: root.appending(path: board.id))
     }
 
@@ -255,4 +325,18 @@ struct LocalBoards {
     }
 
     static func isValid(key: String) -> Bool { key.wholeMatch(of: /[A-Z][A-Z0-9]{1,9}/) != nil }
+}
+
+extension BoardEvent {
+    /// Other versions of Scope could write half an emoji, which Swift won't read. It is
+    /// shown as a question mark, and the file keeps it as it was.
+    init?(line: Data) {
+        let decoder = JSONDecoder()
+        if let event = try? decoder.decode(BoardEvent.self, from: line) { self = event; return }
+        let text = String(decoding: line, as: UTF8.self)
+        let half = /(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|(\\[^u])|(\\u[dD][89a-fA-F][0-9a-fA-F]{2})/
+        let whole = text.replacing(half) { $0.output.3 == nil ? String($0.output.0) : #"\uFFFD"# }
+        guard whole != text, let event = try? decoder.decode(BoardEvent.self, from: Data(whole.utf8)) else { return nil }
+        self = event
+    }
 }
