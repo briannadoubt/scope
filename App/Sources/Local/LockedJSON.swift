@@ -9,7 +9,7 @@ struct LockedJSON {
 
     /// A change's id and kind, or `nil` for a line that isn't a change.
     static func change(_ line: Data) -> (id: String, kind: String?)? {
-        guard let change = read(line, loose: true), let id = change["id"]?.string, (1...64).contains(id.utf8.count),
+        guard String(validating: line, as: UTF8.self) != nil, let change = read(line, loose: true), let id = change["id"]?.string, (1...64).contains(id.utf8.count),
               id.utf8.allSatisfy({ byte in
                   switch byte {
                   case UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "a")...UInt8(ascii: "z"),
