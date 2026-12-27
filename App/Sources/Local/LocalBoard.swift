@@ -7,21 +7,28 @@ final class LocalBoard {
     let id: String
     private let file: URL
     private let now: () -> Date
-    private var events: [BoardEvent]
+    private var events: [BoardEvent] = []
+    /// Every change in the file, also those only a newer version can read.
+    private var ids: Set<String> = []
     /// Where the last whole line ends. Anything after it was cut off while being
     /// written, so it was never shown as saved.
-    private var end: UInt64
-    private(set) var state: BoardState
+    private var end: UInt64 = 0
+    private(set) var state = BoardState(replaying: [])
     /// Why this board can't be shown or changed, if it can't.
-    private(set) var problem: Problem?
+    var problem: Problem? { unreadable ?? (hasStarted ? nil : isShared ? .waiting : .damaged) }
+    private var unreadable: Problem?
+    private var hasStarted = false
+    /// Whether other devices have this board too, so its first change may come from them.
+    private let isShared: Bool
 
     enum Problem: LocalizedError {
-        case newerVersion, damaged
+        case newerVersion, damaged, waiting
 
         var errorDescription: String? {
             switch self {
             case .newerVersion: "A newer version of Scope changed this board. Update the app to open it. Nothing was lost."
             case .damaged: "Scope can't read part of this board's file. The file was left as it is."
+            case .waiting: "This board hasn't arrived from your other device yet."
             }
         }
     }
@@ -46,23 +53,12 @@ final class LocalBoard {
         self.id = id
         self.file = file
         self.now = now
+        isShared = BoardSync.isSetUp(in: file.deletingLastPathComponent())
         let contents = try? Data(contentsOf: file)
-        let data = contents ?? Data()
-        let whole = data.lastIndex(of: UInt8(ascii: "\n")).map { data[...$0] } ?? Data()
-        if contents != nil, whole.isEmpty { return nil }
+        let whole = Self.wholeLines(contents ?? Data())
+        if contents != nil, whole.isEmpty, !isShared { return nil }
         end = UInt64(whole.count)
-        events = []
-        let decoder = JSONDecoder()
-        for line in whole.split(separator: UInt8(ascii: "\n")) {
-            if let event = try? decoder.decode(BoardEvent.self, from: line) {
-                if event.isFromNewerVersion { problem = .newerVersion }
-                events.append(event)
-            } else if problem == nil {
-                let version = try? decoder.decode(Version.self, from: line).v
-                problem = (version ?? 0) > BoardEvent.formatVersion ? .newerVersion : .damaged
-            }
-        }
-        if !events.contains(where: { $0.kind == "workspace.init" }) { problem = problem ?? .damaged }
+        for line in whole.split(separator: UInt8(ascii: "\n")) { take(Data(line)) }
         state = BoardState(replaying: events)
     }
 
@@ -70,16 +66,47 @@ final class LocalBoard {
         id = folder.lastPathComponent
         file = folder.appending(path: Self.fileName)
         self.now = now
-        events = []
-        end = 0
-        state = BoardState(replaying: [])
+        isShared = false
+        // Nothing is wrong with it: its first change is the next line.
+        hasStarted = true
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data().write(to: file, options: .withoutOverwriting)
         try record([("workspace.init", ["key": .string(key), "name": .string(name)])])
     }
 
+    /// A board that is on another device already. It fills in as changes arrive.
+    init(joiningIn folder: URL, now: @escaping () -> Date = Date.init) throws {
+        id = folder.lastPathComponent
+        file = folder.appending(path: Self.fileName)
+        self.now = now
+        isShared = true
+        try Data().write(to: file)
+    }
+
+    private static func wholeLines(_ data: Data) -> Data {
+        data.lastIndex(of: UInt8(ascii: "\n")).map { data[...$0] } ?? Data()
+    }
+
+    /// Reads one line of the file, or notes why it can't be read.
+    private func take(_ line: Data) {
+        let decoder = JSONDecoder()
+        if let id = try? decoder.decode(Id.self, from: line).id { ids.insert(id) }
+        if let event = try? decoder.decode(BoardEvent.self, from: line) {
+            if event.isFromNewerVersion { unreadable = .newerVersion }
+            if event.kind == "workspace.init" { hasStarted = true }
+            events.append(event)
+        } else if unreadable == nil {
+            unreadable = Self.isNewer(line) ? .newerVersion : .damaged
+        }
+    }
+
+    private static func isNewer(_ line: Data) -> Bool {
+        (try? JSONDecoder().decode(Version.self, from: line).v).map { $0 > BoardEvent.formatVersion } ?? false
+    }
+
     static let fileName = "changes.jsonl"
     private struct Version: Decodable { let v: Int }
+    private struct Id: Decodable { let id: String }
 
     var workspace: Workspace {
         Workspace(
@@ -188,16 +215,35 @@ final class LocalBoard {
                 "transactionId": .string(group), "eventIds": .array(new.map { .string($0.id) }),
             ]))
         }
-        try save(new)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        try save(try new.map(encoder.encode))
         events += new
+        ids.formUnion(new.map(\.id))
         state = BoardState(replaying: events)
     }
 
-    private func save(_ new: [BoardEvent]) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    /// Every change as it is written in the file, for sending to other devices.
+    func lines() throws -> [Data] {
+        Self.wholeLines(try Data(contentsOf: file)).split(separator: UInt8(ascii: "\n")).map { Data($0) }
+    }
+
+    /// Adds changes from other devices, exactly as they were written. Ones already
+    /// here are skipped, and so are ones that aren't changes at all.
+    func merge(_ changes: [String: Data]) throws {
+        let decoder = JSONDecoder()
+        let new = changes.filter { id, line in
+            !ids.contains(id) && ((try? decoder.decode(BoardEvent.self, from: line)) != nil || Self.isNewer(line))
+        }.sorted { $0.key < $1.key }.map(\.value)
+        guard !new.isEmpty else { return }
+        try save(new)
+        new.forEach(take)
+        state = BoardState(replaying: events)
+    }
+
+    private func save(_ new: [Data]) throws {
         var lines = Data()
-        for event in new { lines += try encoder.encode(event) + [UInt8(ascii: "\n")] }
+        for line in new { lines += line + [UInt8(ascii: "\n")] }
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
         try handle.truncate(atOffset: end)
@@ -242,6 +288,7 @@ struct LocalBoards {
     }
 
     func delete(_ board: LocalBoard) throws {
+        BoardSync.forgetKeys(in: root.appending(path: board.id))
         try FileManager.default.removeItem(at: root.appending(path: board.id))
     }
 

@@ -72,10 +72,16 @@
 		C390000000000000000000B2 /* BoardState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000B1 /* BoardState.swift */; };
 		C390000000000000000000B3 /* BoardState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000B1 /* BoardState.swift */; };
 		C390000000000000000000C2 /* LocalBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000C1 /* LocalBoard.swift */; };
+		C391000000000000000000C2 /* LockedBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000C1 /* LockedBoard.swift */; };
+		C391000000000000000000B2 /* BoardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000B1 /* BoardSync.swift */; };
 		C390000000000000000000C3 /* LocalBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000C1 /* LocalBoard.swift */; };
+		C391000000000000000000C3 /* LockedBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000C1 /* LockedBoard.swift */; };
+		C391000000000000000000B3 /* BoardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000B1 /* BoardSync.swift */; };
 		C390000000000000000000D2 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000D1 /* WelcomeView.swift */; };
 		C390000000000000000000E2 /* LocalBoardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000E1 /* LocalBoardTests.swift */; };
+		C391000000000000000000E2 /* BoardSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000E1 /* BoardSyncTests.swift */; };
 		C390000000000000000000F2 /* convergence in Resources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000F1 /* convergence */; };
+		C391000000000000000000F2 /* locked-sync in Resources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000F1 /* locked-sync */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -158,9 +164,13 @@
 		C390000000000000000000A1 /* BoardEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardEvent.swift; sourceTree = "<group>"; };
 		C390000000000000000000B1 /* BoardState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardState.swift; sourceTree = "<group>"; };
 		C390000000000000000000C1 /* LocalBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBoard.swift; sourceTree = "<group>"; };
+		C391000000000000000000C1 /* LockedBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedBoard.swift; sourceTree = "<group>"; };
+		C391000000000000000000B1 /* BoardSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardSync.swift; sourceTree = "<group>"; };
 		C390000000000000000000D1 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		C390000000000000000000E1 /* LocalBoardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBoardTests.swift; sourceTree = "<group>"; };
+		C391000000000000000000E1 /* BoardSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardSyncTests.swift; sourceTree = "<group>"; };
 		C390000000000000000000F1 /* convergence */ = {isa = PBXFileReference; lastKnownFileType = folder; name = convergence; path = ../test/convergence; sourceTree = SOURCE_ROOT; };
+		C391000000000000000000F1 /* locked-sync */ = {isa = PBXFileReference; lastKnownFileType = folder; name = locked-sync; path = ../test/locked-sync; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -185,7 +195,9 @@
 			isa = PBXGroup;
 			children = (
 				C390000000000000000000E1 /* LocalBoardTests.swift */,
+				C391000000000000000000E1 /* BoardSyncTests.swift */,
 				C390000000000000000000F1 /* convergence */,
+				C391000000000000000000F1 /* locked-sync */,
 				0A4F7BC21D2E3F4051627384 /* EventStreamTests.swift */,
 			);
 			path = Tests;
@@ -371,6 +383,8 @@
 				C390000000000000000000A1 /* BoardEvent.swift */,
 				C390000000000000000000B1 /* BoardState.swift */,
 				C390000000000000000000C1 /* LocalBoard.swift */,
+				C391000000000000000000C1 /* LockedBoard.swift */,
+				C391000000000000000000B1 /* BoardSync.swift */,
 			);
 			path = Local;
 			sourceTree = "<group>";
@@ -482,6 +496,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C390000000000000000000F2 /* convergence in Resources */,
+				C391000000000000000000F2 /* locked-sync in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -511,6 +526,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C390000000000000000000E2 /* LocalBoardTests.swift in Sources */,
+				C391000000000000000000E2 /* BoardSyncTests.swift in Sources */,
 				0A4F7BC01D2E3F4051627384 /* EventStreamTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -522,6 +538,8 @@
 				C390000000000000000000A3 /* BoardEvent.swift in Sources */,
 				C390000000000000000000B3 /* BoardState.swift in Sources */,
 				C390000000000000000000C3 /* LocalBoard.swift in Sources */,
+				C391000000000000000000C3 /* LockedBoard.swift in Sources */,
+				C391000000000000000000B3 /* BoardSync.swift in Sources */,
 				23C217148172221B4B900580 /* ScopeWatchApp.swift in Sources */,
 				0B2A44E9AE5DCEAEAD8CA7AC /* WatchViews.swift in Sources */,
 				F8335915D44BC07350D639B4 /* AppStore.swift in Sources */,
@@ -552,6 +570,8 @@
 				C390000000000000000000A2 /* BoardEvent.swift in Sources */,
 				C390000000000000000000B2 /* BoardState.swift in Sources */,
 				C390000000000000000000C2 /* LocalBoard.swift in Sources */,
+				C391000000000000000000C2 /* LockedBoard.swift in Sources */,
+				C391000000000000000000B2 /* BoardSync.swift in Sources */,
 				C390000000000000000000D2 /* WelcomeView.swift in Sources */,
 				37CCE29C5AC17F89D8D743A5 /* AppStore.swift in Sources */,
 				B0A2D0CAC4E0000000000001 /* BoardCache.swift in Sources */,
