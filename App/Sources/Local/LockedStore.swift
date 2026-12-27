@@ -118,12 +118,12 @@ final class LockedStore {
     }
 
     /// For a mailbox that lost everything, or a different one.
-    func startMailboxOver(at place: MailboxPlace? = nil) throws {
+    func startMailboxOver(at place: MailboxPlace? = nil, made: String? = nil) throws {
         if let place {
             mailbox = place
             try saveSetup()
         }
-        progress = MailboxProgress()
+        progress = MailboxProgress(made: made)
         saveProgress()
     }
 

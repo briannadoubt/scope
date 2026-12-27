@@ -28,6 +28,8 @@ struct MailboxPlace: Codable, Hashable, Sendable {
 struct MailboxProgress: Codable {
     struct Devices: Codable, Equatable { var allowed: Set<Data> = [], shutOut: Set<Data> = [] }
 
+    /// Which filling of the mailbox this is about. Another one starts from nothing.
+    var made: String?
     /// Where to go on fetching.
     var next = 0
     /// Packets it has, by hash.
@@ -72,7 +74,8 @@ enum MailboxError: LocalizedError, Equatable {
 
 /// One board's mailbox, as `docs/mailbox.md` describes it. Tests use one in memory.
 protocol Mailbox: Sendable {
-    func create(for devices: Set<Data>) async throws
+    /// Returns which filling of the mailbox this is.
+    func create(for devices: Set<Data>) async throws -> String
     func add(_ packets: [Data]) async throws
     func packets(after: Int, wait: Bool) async throws -> MailboxPage
     func setDevices(add: Set<Data>, remove: Set<Data>) async throws
@@ -80,7 +83,7 @@ protocol Mailbox: Sendable {
 }
 
 struct MailboxPage: Decodable, Sendable {
-    let packets: [Data], next: Int, more: Bool
+    let made: String, packets: [Data], next: Int, more: Bool
 }
 
 /// Talks to a mailbox over the web, signing each request with this device's key.
@@ -96,7 +99,11 @@ actor WebMailbox: Mailbox {
         (self.place, self.device, self.session) = (place, device, session)
     }
 
-    func create(for devices: Set<Data>) async throws { _ = try await ask("PUT", "", ["devices": Array(devices)]) }
+    func create(for devices: Set<Data>) async throws -> String {
+        struct Answer: Decodable { let made: String }
+        return try JSONDecoder().decode(Answer.self, from: try await ask("PUT", "", ["devices": Array(devices)])).made
+    }
+
     func delete() async throws { _ = try await ask("DELETE", "") }
 
     func setDevices(add: Set<Data>, remove: Set<Data>) async throws {

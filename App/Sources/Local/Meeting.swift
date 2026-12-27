@@ -182,6 +182,8 @@ final class Meeting {
         while true {
             let notes = try await place.notes(in: id, moreThan: count)
             if let found = try read(notes)["\(other)\(step)"] { return found }
+            // A busy meeting place answers at once instead of waiting.
+            if notes.count == count { try await Task.sleep(for: .seconds(1)) }
             count = notes.count
             try Task.checkCancellation()
             if Date.now > ends { throw Problem.tooLate }

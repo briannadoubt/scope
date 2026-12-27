@@ -4,7 +4,7 @@ import Testing
 
 /// Mailboxes and meeting places in memory, as strict as the real ones (`src/mailbox.js`).
 actor TestMailboxes: MeetingPlace {
-    struct Box { var allowed: Set<Data>, shutOut: Set<Data> = [], packets: [Data] = [], isDeleted = false }
+    struct Box { var allowed: Set<Data>, shutOut: Set<Data> = [], packets: [Data] = [], isDeleted = false, made = UUID().uuidString }
 
     var boxes: [String: Box] = [:]
     var meetings: [String: [Data]] = [:]
@@ -29,10 +29,12 @@ actor TestMailboxes: MeetingPlace {
         return result
     }
 
-    func create(_ place: MailboxPlace, _ devices: Set<Data>) throws {
+    func create(_ place: MailboxPlace, _ devices: Set<Data>) throws -> String {
         guard !downAddresses.contains(place.address) else { throw URLError(.cannotConnectToHost) }
         guard boxes[place.id] == nil else { throw MailboxError.exists }
-        boxes[place.id] = Box(allowed: devices)
+        let box = Box(allowed: devices)
+        boxes[place.id] = box
+        return box.made
     }
 
     func leave(_ note: Data, in meeting: String) { meetings[meeting, default: []].append(note) }
@@ -45,7 +47,7 @@ actor TestMailboxes: MeetingPlace {
     private struct Client: Mailbox {
         let server: TestMailboxes, place: MailboxPlace, key: Data
 
-        func create(for devices: Set<Data>) async throws { try await server.create(place, devices) }
+        func create(for devices: Set<Data>) async throws -> String { try await server.create(place, devices) }
         func delete() async throws { try await server.use(place, key) { $0 = Box(allowed: [], isDeleted: true) } }
 
         func add(_ packets: [Data]) async throws {
@@ -59,7 +61,7 @@ actor TestMailboxes: MeetingPlace {
         func packets(after: Int, wait: Bool) async throws -> MailboxPage {
             try await server.use(place, key) { box in
                 let page = Array(box.packets.dropFirst(after).prefix(3))
-                return MailboxPage(packets: page, next: after + page.count, more: after + page.count < box.packets.count)
+                return MailboxPage(made: box.made, packets: page, next: after + page.count, more: after + page.count < box.packets.count)
             }
         }
 
@@ -242,6 +244,24 @@ struct DeviceSyncTests {
         #expect(ana.sync.status == .upToDate && ben.sync.status == .upToDate)
     }
 
+    /// The one that made it again got ahead of a device that still remembers the old one.
+    @Test func aDeviceThatMissedALostMailboxStartsOver() async throws {
+        let ana = Phone(server), ben = Phone(server)
+        _ = try ana.start("Kitchen")
+        for title in ["One", "Two", "Three"] {
+            try ana.add(title, to: "Kitchen")
+            if title == "One" { try await pair(ana, ben) }
+            await turns(ana, ben)
+        }
+        await server.loseEverything()
+        try ben.add("Only Ben has it", to: "Kitchen")
+        try ana.add("After", to: "Kitchen")
+        await turns(ana, rounds: 2)
+        await turns(ben, ana)
+        #expect(ben.titles("Kitchen") == ["After", "One", "Only Ben has it", "Three", "Two"])
+        #expect(ana.titles("Kitchen") == ben.titles("Kitchen"))
+    }
+
     @Test func aFullMailboxIsReportedAndNothingIsLost() async throws {
         let ana = Phone(server), ben = Phone(server)
         _ = try ana.start("Kitchen")
@@ -408,10 +428,10 @@ struct MeetingTests {
 
     @Test func sayingNoIsPassedOn() async throws {
         let (shower, scanner) = try await bothMeet()
-        async let answer = scanner.askToJoin(as: DeviceKeys(), name: "Ben")
+        let answer = Task { try await scanner.askToJoin(as: DeviceKeys(), name: "Ben") }
         _ = try await shower.guest()
         try await shower.decline()
-        await #expect(throws: Meeting.Problem.self) { try await answer }
+        await #expect(throws: Meeting.Problem.self) { try await answer.value }
     }
 
     @Test func aSecondDeviceWithTheSameCodeStopsEverything() async throws {

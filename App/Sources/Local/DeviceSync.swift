@@ -336,6 +336,12 @@ final class DeviceSync {
             while more {
                 let page = try await mailbox.packets(after: store.progress.next, wait: false)
                 guard store.mailbox == place else { return }
+                if store.progress.made != page.made {
+                    // It was lost and another device made it again, so what is known about it is wrong.
+                    let isNews = store.progress.made != nil
+                    try store.startMailboxOver(made: page.made)
+                    if isNews { continue }
+                }
                 if !page.packets.isEmpty { try take(page.packets) }
                 store.mailboxHas(page.packets, upTo: page.next)
                 more = page.more
@@ -346,7 +352,7 @@ final class DeviceSync {
             try store.startMailboxOver()
             let allowed = Self.keys(store.locked.members, store.locked)
             do {
-                try await mailbox.create(for: allowed)
+                try store.startMailboxOver(made: try await mailbox.create(for: allowed))
                 store.mailboxKnows(.init(allowed: allowed))
             } catch MailboxError.exists {
                 // Another device was quicker.
@@ -379,13 +385,17 @@ final class DeviceSync {
     /// Until something changes here, news arrives, or it has been long enough.
     private func rest(upTo seconds: Double, listening: Bool) async {
         let stores = listening && isOn ? [group?.store, keeper?.openBoardId.flatMap { boards[$0]?.store }].compactMap(\.self) : []
-        let waits = stores.map { (mailbox($0), $0.progress.next) }
+        let waits = stores.map { (mailbox($0), $0.progress) }
         await withTaskGroup(of: Void.self) { tasks in
             tasks.addTask { try? await Task.sleep(for: .seconds(seconds)) }
             tasks.addTask { await self.untilWoken() }
-            for (mailbox, next) in waits {
+            for (mailbox, known) in waits {
                 tasks.addTask {
-                    while let page = try? await mailbox.packets(after: next, wait: true) { if !page.packets.isEmpty { return } }
+                    while !Task.isCancelled, let page = try? await mailbox.packets(after: known.next, wait: true) {
+                        if !page.packets.isEmpty || page.made != known.made { return }
+                        // A mailbox with too many waiting answers at once.
+                        try? await Task.sleep(for: .seconds(2))
+                    }
                     try? await Task.sleep(for: .seconds(seconds))
                 }
             }
