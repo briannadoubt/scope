@@ -205,7 +205,7 @@ struct DeviceSyncTests {
         try await pair(ana, cat)
         await turns(ana, ben, cat)
         let id = try #require(ben.sync.members.first(where: \.isThisDevice)?.id)
-        try ana.sync.remove(id)
+        try await ana.sync.remove(id)
         try ana.add("Secret", to: "Kitchen")
         await turns(ana, ben, cat)
         #expect(cat.titles("Kitchen") == ["Secret"])
@@ -229,12 +229,45 @@ struct DeviceSyncTests {
         try await pair(ben, cat)
         try ben.add("From Ben", to: "Kitchen")
         await turns(ben, cat)
-        try cat.sync.remove(try #require(ben.sync.members.first { $0.isThisDevice }).id)
+        try await cat.sync.remove(try #require(ben.sync.members.first { $0.isThisDevice }).id)
         await turns(cat)
         await turns(ana, cat)
         try ana.add("From Ana", to: "Kitchen")
         await turns(ana, cat)
         #expect(ana.titles("Kitchen") == ["From Ana", "From Ben"] && cat.titles("Kitchen") == ana.titles("Kitchen"))
+    }
+
+    @Test func removingADeviceKeepsWhoItJustLetIn() async throws {
+        let ana = Phone(server), ben = Phone(server), cat = Phone(server)
+        _ = try ana.start("Kitchen")
+        try await pair(ana, ben)
+        await turns(ana, ben)
+        try await pair(ben, cat)
+        await turns(ben, cat)
+        // Ana hasn't heard of Cat yet.
+        try await ana.sync.remove(try #require(ana.sync.members.first { !$0.isThisDevice }).id)
+        await turns(ana, cat, ben)
+        #expect(cat.sync.status == .upToDate && ben.sync.status == .removed && ana.sync.members.count == 2)
+        try cat.add("From Cat", to: "Kitchen")
+        await turns(cat, ana)
+        #expect(ana.titles("Kitchen") == ["From Cat"])
+    }
+
+    @Test func aBoardWhosePacketsCantBeReadCanBeDeleted() async throws {
+        let ana = Phone(server), ben = Phone(server)
+        let kitchen = try ana.start("Kitchen")
+        try await pair(ana, ben)
+        await turns(ana, ben)
+        let folder = BoardSync.lockedFolder(in: ben.boards.folder(of: kitchen.id))
+        let packet = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "packet" })
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: packet.path)
+        ben.reopen()
+        try ben.sync.delete(kitchen.id)
+        ben.boardWasDeleted(kitchen.id)
+        await turns(ben, ana)
+        ben.reopen()
+        await turns(ben, ana)
+        #expect(ana.names.isEmpty && ben.names.isEmpty && ben.sync.status == .upToDate)
     }
 
     @Test func oneMailboxBeingDownDoesNotHoldUpOthers() async throws {
@@ -421,7 +454,7 @@ struct DeviceSyncTests {
         defer { ben.sync.stop() }
         try await Task.sleep(for: .milliseconds(500))
         #expect(ben.sync.status == .upToDate)
-        try ana.sync.remove(try #require(ana.sync.members.first { !$0.isThisDevice }).id)
+        try await ana.sync.remove(try #require(ana.sync.members.first { !$0.isThisDevice }).id)
         await turns(ana)
         for _ in 0..<500 where ben.sync.status != .removed { try await Task.sleep(for: .milliseconds(20)) }
         #expect(ben.sync.status == .removed)
@@ -447,7 +480,7 @@ struct DeviceSyncTests {
         try ben.sync.join(try await asking, as: device)
         await turns(ana, ben)
         #expect(ben.titles("Kitchen") == ["Paint"])
-        try ana.sync.remove(try #require(ana.sync.members.first { !$0.isThisDevice }).id)
+        try await ana.sync.remove(try #require(ana.sync.members.first { !$0.isThisDevice }).id)
         await turns(ana, ben)
         #expect(ben.sync.status == .removed)
     }

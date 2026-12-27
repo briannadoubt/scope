@@ -70,7 +70,7 @@ final class AddingDevice {
                 try await meeting.letIn(invitation)
             } catch {
                 // It never got its invitation, so it isn't one of the person's devices.
-                try? sync.remove(asking.card.id)
+                try? await sync.remove(asking.card.id)
                 throw error
             }
             step = .done(name: asking.name)

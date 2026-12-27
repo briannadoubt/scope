@@ -143,8 +143,11 @@ final class DeviceSync {
     }
 
     /// Shuts a device out of every board. It keeps what it has but gets nothing new.
-    func remove(_ member: Member.ID) throws {
+    func remove(_ member: Member.ID) async throws {
         guard let group else { throw Problem.notSyncing }
+        // Whoever it let in just now stays, if that can be found out.
+        try? await exchange(group)
+        guard group === self.group else { throw Problem.notSyncing }
         try group.store.change { try $0.remove(member) }
         try settle()
         listMembers()
@@ -291,10 +294,12 @@ final class DeviceSync {
 
     /// Deletes a board on the other devices, and what its mailbox holds.
     func delete(_ board: String) throws {
-        guard let group, let sync = boards[board] else { return }
+        // Also a board whose packets can't be read here, or it would come back.
+        guard let group, let mailbox = boards[board]?.store.mailbox ?? group.shares[board]?.first?.mailbox else { return }
         try group.deleteEverywhere(board)
-        group.leftovers.append(sync.store.mailbox)
+        group.leftovers.append(mailbox)
         boards[board] = nil
+        unreadable.remove(board)
         wake()
     }
 
