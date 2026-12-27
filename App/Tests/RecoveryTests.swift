@@ -36,6 +36,14 @@ struct RecoveryTests {
         }
     }
 
+    /// "Code" and the first six parts of this one pass the check too, as for one code in 4096.
+    @Test func theWordBeforeACodeIsNotPartOfIt() {
+        let text = "GRF3-1VB3-FCWS-ZQYA-93T2-053S-4EZ6"
+        for typed in [text, "Scope recovery code\n\(text)\n", "code \(text)", "Code: \(text.replacing("-", with: " "))", "code \(text.replacing("-", with: "–"))"] {
+            #expect(RecoveryCode(text: typed)?.text == text)
+        }
+    }
+
     /// Worked out by a script that shares no code with the app.
     @Test func theSharedExampleComesOutTheSame() throws {
         struct Example: Decodable { let code: String, secret: Data, sign: Data, seal: Data, device: String, mailbox: String, packet: Data, opened: DeviceSync.Invitation }
