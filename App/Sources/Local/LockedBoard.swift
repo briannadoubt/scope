@@ -39,7 +39,7 @@ struct LockedBoard {
     }
 
     enum Problem: LocalizedError {
-        case wrongDevice, notADevice, notAMember, addedBefore, notOnThisBoard
+        case wrongDevice, notADevice, notAMember, addedBefore, notOnThisBoard, notReadable
 
         var errorDescription: String? {
             switch self {
@@ -48,6 +48,7 @@ struct LockedBoard {
             case .notAMember: "This device isn't on this board anymore."
             case .addedBefore: "That device was already added once."
             case .notOnThisBoard: "That device isn't on this board."
+            case .notReadable: "Scope couldn't lock these changes so that other devices can read them."
             }
         }
     }
@@ -58,6 +59,9 @@ struct LockedBoard {
     private static let smallest = 1024
     /// Roughly how much one packet holds, so a big board is sent in pieces.
     private static let packetBytes = 256 * 1024
+    /// A bigger change stays on this device, so that it can't hold up the others in a
+    /// mailbox that has no room for its packet.
+    static let changeBytes = 1024 * 1024
     /// Kinds that say what a device is doing right now, not what changed.
     private static let staysHere: Set<String> = ["agent.heartbeat"]
 
@@ -234,7 +238,7 @@ struct LockedBoard {
     mutating func send(_ lines: [Data], name: String) throws -> [Data] {
         guard canSend else { return [] }
         let unsent = lines.filter { line in
-            guard let change = Content.Change(line) else { return false }
+            guard line.count <= Self.changeBytes, let change = Content.Change(line) else { return false }
             return !sent.contains(change.hash) && !Self.staysHere.contains(change.kind ?? "")
         }
         var handOver = gaps
@@ -344,7 +348,9 @@ struct LockedBoard {
         var body = try encoder.encode(about)
         for line in lines { body += [UInt8(ascii: "\n")] + line }
         let packet = try Self.lock(body, with: keys[key ?? welcome.key]!, board: id, device: device)
+        let count = held.count
         receive([packet])
+        guard held.count > count else { throw Problem.notReadable }
         return packet
     }
 

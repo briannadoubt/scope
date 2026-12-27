@@ -299,6 +299,24 @@ struct BoardSyncTests {
         #expect(ben.unclearChanges == 1)
     }
 
+    @Test func aBrokenOrHugeLineDoesNotHoldUpOthers() throws {
+        var board = try LockedBoard.start(on: DeviceKeys())
+        let good = Data(#"{"id":"good","kind":"x"}"#.utf8)
+        let broken = Data(#"{"id":"broken","kind":""#.utf8) + [0xFF] + Data(#""}"#.utf8)
+        let huge = Data(#"{"id":"huge","kind":"\#(String(repeating: "x", count: LockedBoard.changeBytes))"}"#.utf8)
+        _ = try board.send([broken, huge, good], name: "Ana")
+        #expect(Set(board.changes.keys) == ["good"])
+        #expect(try board.send([broken, huge, good], name: "Ana").isEmpty)
+    }
+
+    @Test func aTicketTooLongToSyncIsRefused() throws {
+        let board = try start().board
+        #expect(throws: LocalBoard.EditError.self) {
+            _ = try board.createTicket(ticket(String(repeating: "x", count: LockedBoard.changeBytes)))
+        }
+        #expect(board.state.tickets.isEmpty)
+    }
+
     @Test func twoVersionsOfOneChangeEndAsOne() throws {
         let ana = try start(), ben = try join("Ben", by: ana)
         try meet(ana, ben)

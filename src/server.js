@@ -288,6 +288,7 @@ export async function startServer({
     });
     app.use('/mailbox', mailboxRouter(mailbox, {
       // Fly sets this itself. Without Fly, everyone shares one limit rather than choosing an address.
+      host: process.env.SCOPE_MAILBOX_HOST || undefined,
       address: (req) => (process.env.FLY_APP_NAME && req.get('fly-client-ip')) || req.socket.remoteAddress,
     }));
   }

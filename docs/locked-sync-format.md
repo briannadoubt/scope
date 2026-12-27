@@ -123,6 +123,7 @@ A device sends only while it is a member, isn't conflicting and has all its own 
 3. It sends **every change on its board that isn't in a used packet**, letter for letter. This covers new
    edits, a first upload, and changes that came from a device removed since: whoever
    already had them sends them again, so they don't disappear from some devices only.
+   A change over 1 MiB is not sent. Apps refuse to make one.
 
 Packets are saved in order before they are sent, and after a failed save the same ones
 are saved again, so a number is never used twice. A device restored
@@ -133,6 +134,8 @@ from a backup gets new keys and has to be added again, for the same reason.
 - Packets that wait are kept, since the missing piece may still come. Whatever carries
   packets has to limit how many a stranger can leave.
 - A device that hasn't heard about a removal still locks with the old key.
+- Members are trusted. One could say it made a key that a removed device made, or replace
+  an old change by writing another version with a lower SHA-256.
 - A removed device keeps what it had. By signing removals of its own, it can also stop
   the others syncing, though not read or change anything; they keep their boards and
   can start again. A mailbox that refuses its packets prevents this.
