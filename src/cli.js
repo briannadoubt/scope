@@ -3277,6 +3277,7 @@ export function buildProgram() {
     .option('--limit-mb <n>', 'most one board may keep', '100')
     .option('--total-mb <n>', 'most all boards may keep together', '1000')
     .option('--proxy', 'trust the address passed on by the proxy in front of it')
+    .option('--address <url>', 'the https address devices use, so requests meant for other services are refused')
     .action(async (opts) => {
       const whole = (name, value) => {
         const n = Number(value);
@@ -3284,10 +3285,13 @@ export function buildProgram() {
         return n;
       };
       const mb = 1024 * 1024;
+      if (opts.address && !/^https:/.test(opts.address)) fail('--address must start with https://.', { code: 'INVALID_ARGUMENT' });
+      const publicHost = opts.address && URL.parse(opts.address)?.host;
+      if (opts.address && !publicHost) fail('--address must be a web address.', { code: 'INVALID_ARGUMENT' });
       const { startMailbox } = await import('./mailbox.js');
       const server = await startMailbox({
         file: opts.file, host: opts.host, port: whole('port', opts.port), proxy: !!opts.proxy,
-        limit: whole('limit-mb', opts.limitMb) * mb, total: whole('total-mb', opts.totalMb) * mb,
+        publicHost, limit: whole('limit-mb', opts.limitMb) * mb, total: whole('total-mb', opts.totalMb) * mb,
       });
       console.log(`Mailbox ready at http://${opts.host}:${server.address().port}. Devices need an https address, see docs/mailbox.md.`);
       const stop = () => { server.close(); server.closeAllConnections(); };
