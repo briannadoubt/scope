@@ -5,6 +5,8 @@
 ### Added
 
 - **Android app** in `Android/`, matching the iOS app. Build it from source for now.
+- **Invite-only hubs.** Set `SCOPE_SIGNUPS=invite` and new people need an invite to
+  create an account. Existing accounts keep working. `scope-hub.fly.dev` is now invite only.
 
 ## 0.11.0
 

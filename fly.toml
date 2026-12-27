@@ -29,6 +29,10 @@ primary_region = "iad"     # <-- pick the region closest to collaborators
   # bypass). TLS is terminated by the Fly proxy; the app serves plain HTTP
   # internally. See INTEGRATION INSTRUCTIONS for the server.js flags this maps to.
   SCOPE_CLOUD = "1"
+  # New accounts need an invite. The hub can read the boards it stores, so strangers should not
+  # put theirs here. Existing accounts are not affected. Setting up your own hub? Sign in once
+  # with this set to "open" to create your account, then change it back.
+  SCOPE_SIGNUPS = "invite"
   # SCOPE_PG_URL / DATABASE_URL and SCOPE_TOKEN are secrets, set via
   # `fly secrets set` — never commit them here.
 
