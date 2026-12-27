@@ -399,6 +399,7 @@ struct DeviceSyncTests {
         await turns(ana)
         for _ in 0..<500 where ben.sync.status != .removed { try await Task.sleep(for: .milliseconds(20)) }
         #expect(ben.sync.status == .removed)
+        #expect(ben.sync.members.map(\.isThisDevice) == [true] && ben.sync.mailboxAddress(of: ben.boardsToSync[0].id) == nil)
     }
 
     /// Against a real mailbox: `scope mailbox`, with `TEST_RUNNER_SCOPE_MAILBOX` set to its address.

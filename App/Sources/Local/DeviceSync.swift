@@ -162,7 +162,8 @@ final class DeviceSync {
 
     private func listMembers() {
         guard let group else { members = []; return }
-        members = group.locked.members.map {
+        // After being removed, the others are no longer this device's to change.
+        members = group.locked.members.filter { status != .removed || $0 == group.device.id }.map {
             Member(id: $0, name: $0 == group.device.id ? Device.name : group.locked.names[$0] ?? "New device", isThisDevice: $0 == group.device.id)
         }.sorted { ($0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.isThisDevice ? 0 : 1, $1.name, $1.id) }
     }
@@ -187,7 +188,7 @@ final class DeviceSync {
         wake()
     }
 
-    func mailboxAddress(of board: String) -> URL? { boards[board]?.store.mailbox.address }
+    func mailboxAddress(of board: String) -> URL? { isOn ? boards[board]?.store.mailbox.address : nil }
 
     /// Uses another mailbox for a board from now on. Every device still has the whole
     /// board, so the new one is filled again.
@@ -298,7 +299,9 @@ final class DeviceSync {
 
     private func show(_ error: Error) {
         switch error {
-        case MailboxError.removed: status = .removed
+        case MailboxError.removed:
+            status = .removed
+            listMembers()
         case _ where Self.isOffline(error): status = .offline
         default: status = .problem(error.localizedDescription)
         }
