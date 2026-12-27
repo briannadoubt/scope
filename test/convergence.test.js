@@ -260,9 +260,12 @@ test('a change from a newer Scope is kept for after an upgrade, and nothing on i
   } finally { cleanup(); }
 });
 
-test('the iOS app knows every kind of change', () => {
-  const source = readFileSync(new URL('../App/Sources/Local/BoardEvent.swift', import.meta.url), 'utf8');
-  const listed = source.slice(source.indexOf('static let kinds'), source.indexOf('var isFromNewerVersion')).match(/"[a-z_.]+"/g);
+for (const [app, file, start, end, version] of [
+  ['iOS', '../App/Sources/Local/BoardEvent.swift', 'static let kinds', 'var isFromNewerVersion', 'formatVersion'],
+  ['Android', '../Android/app/src/main/java/com/briannadoubt/scope/local/BoardEvent.kt', 'val kinds', 'private val optionalTexts', 'FORMAT_VERSION'],
+]) test(`the ${app} app knows every kind of change`, () => {
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const listed = source.slice(source.indexOf(start), source.indexOf(end)).match(/"[a-z_.]+"/g);
   assert.deepEqual(listed.map((kind) => kind.slice(1, -1)).sort(), [...EVENT_KINDS].sort());
-  assert.match(source, new RegExp(`formatVersion = ${EVENT_FORMAT_VERSION}\\b`));
+  assert.match(source, new RegExp(`${version} = ${EVENT_FORMAT_VERSION}\\b`));
 });

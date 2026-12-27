@@ -5,6 +5,9 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.briannadoubt.scope.local.DeviceKeys
+import com.briannadoubt.scope.local.KeystoreDeviceKeys
+import com.briannadoubt.scope.local.LockedBoard
 import com.briannadoubt.scope.net.ClientIdentity
 import com.briannadoubt.scope.net.KeystoreIdentityStore
 import com.briannadoubt.scope.net.Pairing
@@ -14,6 +17,13 @@ import com.briannadoubt.scope.store.KeystoreSecretStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,8 +34,9 @@ import org.junit.runner.RunWith
 import java.security.KeyPair
 import java.security.KeyStore
 import java.security.cert.X509Certificate
+import java.util.Base64
 
-/** What only a real Android system can check: the Keystore and network discovery. */
+/** What only a real Android system can check: the Keystore, its cryptography and network discovery. */
 @RunWith(AndroidJUnit4::class)
 class DeviceTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -81,6 +92,64 @@ class DeviceTest {
         }
         assertFalse(store.isPaired(hub))
         assertTrue(keystore.aliases().toList().none { hub in it })
+    }
+
+    @Test fun deviceKeysAreEncryptedAndComeBack() {
+        val folder = context.noBackupFilesDir.resolve("test-keys")
+        try {
+            val secret = DeviceKeys.make().secret
+            KeystoreDeviceKeys(folder).save(secret, "test")
+            val file = folder.listFiles()!!.single()
+            assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains(String(secret, Charsets.ISO_8859_1)))
+            assertArrayEquals(secret, KeystoreDeviceKeys(folder).load("test"))
+            assertNull(KeystoreDeviceKeys(folder).load("other"))
+
+            val contents = file.readBytes()
+            KeystoreDeviceKeys(folder).delete("test")
+            // As after restoring a backup: the file is there, but the key for it isn't.
+            file.writeBytes(contents)
+            assertNull(KeystoreDeviceKeys(folder).load("test"))
+        } finally {
+            KeystoreDeviceKeys(folder).delete("test")
+            folder.deleteRecursively()
+        }
+    }
+
+    /** Unit tests use the computer's cryptography. This is the phone's own. */
+    @Test fun theSharedPacketsOpenOnAndroid() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val files = assets.list("")!!.filter { it.endsWith(".json") }
+        assertTrue("$files", files.size >= 4)
+        fun bytes(text: String) = Base64.getDecoder().decode(text)
+        for (file in files) {
+            val example = Json.parseToJsonElement(assets.open(file).reader().readText()).jsonObject
+            val packets = listOf("packets", "forged").flatMap { example.getValue(it).jsonArray }.map { bytes(it.jsonPrimitive.content) }
+            for (viewer in example.getValue("viewers").jsonArray.map { it.jsonObject }) {
+                fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+                val keys = viewer.getValue("device").jsonObject
+                val device = DeviceKeys.from(bytes(keys.text("sign")) + bytes(keys.text("seal")))!!
+                val board = LockedBoard(device, Json.decodeFromJsonElement(viewer.getValue("welcome")))
+                val refused = board.receive(packets.shuffled())
+                val sees = viewer.getValue("sees").jsonObject
+                assertEquals("$file: ${viewer.text("name")}", sees.getValue("refused").jsonPrimitive.int, refused)
+                assertEquals(Json.decodeFromJsonElement<Map<String, String>>(sees.getValue("changes")), board.changes)
+            }
+        }
+    }
+
+    @Test fun lockedChangesReachAnotherDevice() {
+        val ana = LockedBoard.start(DeviceKeys.make())
+        val line = """{"id":"one","kind":"comment.add"}"""
+        ana.send(listOf(line), "Ana")
+        val keys = DeviceKeys.make()
+        val ben = LockedBoard(DeviceKeys.from(keys.secret)!!, ana.add(keys.card))
+        assertEquals(0, ben.receive(ana.packets))
+        assertEquals(mapOf("one" to line), ben.changes)
+        ana.remove(ben.device.id)
+        ana.send(listOf(line.replace("one", "two")), "Ana")
+        ben.receive(ana.packets)
+        assertEquals(setOf("one"), ben.changes.keys)
+        assertFalse(ben.canSend)
     }
 
     @Test fun findsAnAnnouncedHub() = runBlocking {

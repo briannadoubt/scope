@@ -45,6 +45,8 @@ data class Ticket(
     val number: Int? = null,
     /** Order within a column. Null until the ticket is first reordered. */
     val rank: Double? = null,
+    /** The number it was made with, if another ticket had that number first. */
+    @SerialName("former_id") val formerId: String? = null,
     @SerialName("created_at") val createdAt: Instant,
     @SerialName("updated_at") val updatedAt: Instant,
 ) {
@@ -93,6 +95,7 @@ data class CreateTicket(
     @EncodeDefault val status: String = "backlog",
     @EncodeDefault val priority: TicketPriority = TicketPriority.Medium,
     val description: String? = null,
+    @SerialName("parent_id") val parentId: String? = null,
 )
 
 /**
@@ -106,6 +109,7 @@ data class TicketUpdate(
     val priority: TicketPriority? = null,
     val description: String? = null,
     val assignee: String? = null,
+    @SerialName("parent_id") val parentId: String? = null,
 )
 
 @Serializable

@@ -14,12 +14,15 @@ data class Workspace(
     val description: String? = null,
     /** Markdown. */
     val overview: String? = null,
-    /** "online" or "local" from a hub on a computer. A hosted hub leaves it out: all its boards are online. */
+    /** "online" or "local" from a hub on a computer. A hosted hub leaves it out: all its boards are online. [ON_THIS_DEVICE] for a board of the app's own. */
     val kind: String? = null,
     /** The caller's role on an online board: owner, admin, member or viewer. */
     val role: String? = null,
 ) {
     val displayName: String get() = name?.takeIf { it.isNotEmpty() } ?: label
+    val isOnThisDevice: Boolean get() = kind == ON_THIS_DEVICE
+
+    companion object { const val ON_THIS_DEVICE = "device" }
 }
 
 @Serializable

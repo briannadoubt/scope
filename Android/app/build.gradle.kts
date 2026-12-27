@@ -40,6 +40,9 @@ android {
     }
 
     testOptions.unitTests.isReturnDefaultValues = true
+    sourceSets.getByName("androidTest").assets.srcDir(rootDir.resolve("../test/locked-sync"))
+    // The examples shared with the command line and the iOS app.
+    testOptions.unitTests.all { it.inputs.files(rootDir.resolve("../test/convergence"), rootDir.resolve("../test/locked-sync")) }
 }
 
 dependencies {
