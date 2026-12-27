@@ -51,12 +51,13 @@ export const MACHINE_COMMANDS = Object.freeze({
   'devices revoked': 'phones paired with the hub on this computer',
   'devices unrevoke': 'phones paired with the hub on this computer',
   'devices rename': 'phones paired with the hub on this computer',
+  mailbox: 'runs a mailbox service on this computer',
   serve: 'runs the hub on this computer',
   preview: 'runs a preview server on this computer',
 });
 
 /** Commands that keep running; `scope_cli` starts these in the background. */
-export const LONG_RUNNING_COMMANDS = Object.freeze(['serve', 'preview', 'bridge run', 'pair']);
+export const LONG_RUNNING_COMMANDS = Object.freeze(['serve', 'mailbox', 'preview', 'bridge run', 'pair']);
 
 /** Commands `scope_cli` turns down, with what to do instead. */
 export const REFUSED_COMMANDS = Object.freeze({

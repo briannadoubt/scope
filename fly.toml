@@ -33,6 +33,10 @@ primary_region = "iad"     # <-- pick the region closest to collaborators
   # put theirs here. Existing accounts are not affected. Setting up your own hub? Sign in once
   # with this set to "open" to create your account, then change it back.
   SCOPE_SIGNUPS = "invite"
+  # The locked mailbox at /mailbox (docs/mailbox.md). It can't open what it holds, so strangers
+  # may use it. The total keeps it from filling the 1 GB volume.
+  SCOPE_MAILBOX = "1"
+  SCOPE_MAILBOX_TOTAL_MB = "500"
   # SCOPE_PG_URL / DATABASE_URL and SCOPE_TOKEN are secrets, set via
   # `fly secrets set` — never commit them here.
 
