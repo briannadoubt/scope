@@ -3,6 +3,9 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @State private var scanned: MeetingCode?
+    #if !os(tvOS)
+    @State private var welcomeRequest: DevicesRequest?
+    #endif
 
     /// DEBUG launch hook: jump straight to the graph (see `ScopeApp`).
     private static var forcedGraphView: Bool {
@@ -25,6 +28,7 @@ struct RootView: View {
         // The system's camera opens Scope with the code it read.
         .onOpenURL { scanned = MeetingCode($0) }
         .sheet(item: $scanned) { AddDeviceView(letsIn: $0.role == .wantsIn, sync: store.devices, scanned: $0).sheetSize() }
+        .devicesRequests(store.devices, $welcomeRequest)
         #endif
     }
 
@@ -34,7 +38,7 @@ struct RootView: View {
             #if os(tvOS)
             ConnectionView()
             #else
-            WelcomeView()
+            WelcomeView(request: $welcomeRequest)
             #endif
         } else if Self.forcedGraphView {
             // DEBUG launch hook (UITEST_VIEW=graph): jump straight to the
@@ -52,6 +56,12 @@ private struct MainTabView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.horizontalSizeClass) private var width
     @State private var isStartingBoard = false
+    @AppStorage(RecoverySection.skipsKey) private var skipsRecoveryCode = false
+
+    /// Boards on this device that nobody could bring back.
+    private var needsRecoveryCode: Bool {
+        !skipsRecoveryCode && !store.boardsOnThisDevice.isEmpty && !store.devices.hasRecoveryCode
+    }
 
     var body: some View {
         TabView {
@@ -78,6 +88,9 @@ private struct MainTabView: View {
             Tab("Settings", systemImage: "gear") {
                 NavigationStack { SettingsView() }
             }
+            #if !os(tvOS)
+            .badge(needsRecoveryCode ? 1 : 0)
+            #endif
         }
         .tabViewStyle(.sidebarAdaptable)
         #if !os(tvOS)
@@ -206,6 +219,16 @@ struct WorkspaceOverviewView: View {
                     #endif
 
                     if ws.isOnThisDevice {
+                        #if !os(tvOS)
+                        if let board = store.localBoard {
+                            Section {
+                                let file = BoardFile(board: board, name: ws.displayName)
+                                ShareLink("Export Board", item: file, preview: SharePreview(file.fileName))
+                            } footer: {
+                                Text("A document with every ticket and comment that opens without Scope. It isn't locked.")
+                            }
+                        }
+                        #endif
                         Section {
                             Button("Rename Board") {
                                 newName = ws.displayName
@@ -375,6 +398,7 @@ struct SettingsView: View {
         Form {
             #if !os(tvOS)
             DevicesSection(sync: store.devices, request: $devicesRequest)
+            RecoverySection(sync: store.devices, hasBoards: !store.boardsOnThisDevice.isEmpty, request: $devicesRequest)
             #endif
             Section("Hub") {
                 if let url = store.client?.baseURL {

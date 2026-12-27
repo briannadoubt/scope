@@ -79,6 +79,7 @@
 		C38000000000000000000E02 /* LockedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000E01 /* LockedStore.swift */; };
 		C38000000000000000000F02 /* Mailbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000F01 /* Mailbox.swift */; };
 		C38000000000000000000802 /* DeviceGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000801 /* DeviceGroup.swift */; };
+		C39300000000000000000802 /* RecoveryCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = C39300000000000000000801 /* RecoveryCode.swift */; };
 		C38000000000000000000902 /* DeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000901 /* DeviceSync.swift */; };
 		C38000000000000000000702 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000701 /* Meeting.swift */; };
 		C390000000000000000000C3 /* LocalBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000C1 /* LocalBoard.swift */; };
@@ -89,6 +90,7 @@
 		C38000000000000000000E03 /* LockedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000E01 /* LockedStore.swift */; };
 		C38000000000000000000F03 /* Mailbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000F01 /* Mailbox.swift */; };
 		C38000000000000000000803 /* DeviceGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000801 /* DeviceGroup.swift */; };
+		C39300000000000000000803 /* RecoveryCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = C39300000000000000000801 /* RecoveryCode.swift */; };
 		C38000000000000000000903 /* DeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000901 /* DeviceSync.swift */; };
 		C38000000000000000000703 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000701 /* Meeting.swift */; };
 		C390000000000000000000D2 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000D1 /* WelcomeView.swift */; };
@@ -96,11 +98,14 @@
 		C3800000000000000000A502 /* CodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A501 /* CodeScanner.swift */; };
 		C3800000000000000000A302 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A301 /* AddDeviceView.swift */; };
 		C3800000000000000000A202 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A201 /* DevicesView.swift */; };
+		C3800000000000000000AD02 /* RecoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000AD01 /* RecoveryView.swift */; };
 		C3800000000000000000A102 /* Owner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A101 /* Owner.swift */; };
 		C3800000000000000000AC02 /* AddingDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000AC01 /* AddingDevice.swift */; };
+		C3800000000000000000AF02 /* BoardDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000AF01 /* BoardDocument.swift */; };
 		C390000000000000000000E2 /* LocalBoardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000E1 /* LocalBoardTests.swift */; };
 		C391000000000000000000E2 /* BoardSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000E1 /* BoardSyncTests.swift */; };
 		C38000000000000000000602 /* DeviceSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000601 /* DeviceSyncTests.swift */; };
+		C39300000000000000000602 /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C39300000000000000000601 /* RecoveryTests.swift */; };
 		C390000000000000000000F2 /* convergence in Resources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000F1 /* convergence */; };
 		C391000000000000000000F2 /* locked-sync in Resources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000F1 /* locked-sync */; };
 /* End PBXBuildFile section */
@@ -192,6 +197,7 @@
 		C38000000000000000000E01 /* LockedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedStore.swift; sourceTree = "<group>"; };
 		C38000000000000000000F01 /* Mailbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mailbox.swift; sourceTree = "<group>"; };
 		C38000000000000000000801 /* DeviceGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceGroup.swift; sourceTree = "<group>"; };
+		C39300000000000000000801 /* RecoveryCode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryCode.swift; sourceTree = "<group>"; };
 		C38000000000000000000901 /* DeviceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSync.swift; sourceTree = "<group>"; };
 		C38000000000000000000701 /* Meeting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Meeting.swift; sourceTree = "<group>"; };
 		C390000000000000000000D1 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
@@ -199,11 +205,14 @@
 		C3800000000000000000A501 /* CodeScanner.swift */ = {isa = PBXFileReference; name = CodeScanner.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/CodeScanner.swift"; sourceTree = "<group>"; };
 		C3800000000000000000A301 /* AddDeviceView.swift */ = {isa = PBXFileReference; name = AddDeviceView.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/AddDeviceView.swift"; sourceTree = "<group>"; };
 		C3800000000000000000A201 /* DevicesView.swift */ = {isa = PBXFileReference; name = DevicesView.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/DevicesView.swift"; sourceTree = "<group>"; };
+		C3800000000000000000AD01 /* RecoveryView.swift */ = {isa = PBXFileReference; name = RecoveryView.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/RecoveryView.swift"; sourceTree = "<group>"; };
 		C3800000000000000000A101 /* Owner.swift */ = {isa = PBXFileReference; name = Owner.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/Owner.swift"; sourceTree = "<group>"; };
 		C3800000000000000000AC01 /* AddingDevice.swift */ = {isa = PBXFileReference; name = AddingDevice.swift; lastKnownFileType = sourcecode.swift; path = "../../Store/AddingDevice.swift"; sourceTree = "<group>"; };
+		C3800000000000000000AF01 /* BoardDocument.swift */ = {isa = PBXFileReference; name = BoardDocument.swift; lastKnownFileType = sourcecode.swift; path = "../../Local/BoardDocument.swift"; sourceTree = "<group>"; };
 		C390000000000000000000E1 /* LocalBoardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBoardTests.swift; sourceTree = "<group>"; };
 		C391000000000000000000E1 /* BoardSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardSyncTests.swift; sourceTree = "<group>"; };
 		C38000000000000000000601 /* DeviceSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSyncTests.swift; sourceTree = "<group>"; };
+		C39300000000000000000601 /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
 		C390000000000000000000F1 /* convergence */ = {isa = PBXFileReference; lastKnownFileType = folder; name = convergence; path = ../test/convergence; sourceTree = SOURCE_ROOT; };
 		C391000000000000000000F1 /* locked-sync */ = {isa = PBXFileReference; lastKnownFileType = folder; name = locked-sync; path = ../test/locked-sync; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -232,6 +241,7 @@
 				C390000000000000000000E1 /* LocalBoardTests.swift */,
 				C391000000000000000000E1 /* BoardSyncTests.swift */,
 				C38000000000000000000601 /* DeviceSyncTests.swift */,
+				C39300000000000000000601 /* RecoveryTests.swift */,
 				C390000000000000000000F1 /* convergence */,
 				C391000000000000000000F1 /* locked-sync */,
 				0A4F7BC21D2E3F4051627384 /* EventStreamTests.swift */,
@@ -283,8 +293,10 @@
 				C3800000000000000000A501 /* CodeScanner.swift */,
 				C3800000000000000000A301 /* AddDeviceView.swift */,
 				C3800000000000000000A201 /* DevicesView.swift */,
+				C3800000000000000000AD01 /* RecoveryView.swift */,
 				C3800000000000000000A101 /* Owner.swift */,
 				C3800000000000000000AC01 /* AddingDevice.swift */,
+				C3800000000000000000AF01 /* BoardDocument.swift */,
 				670655EEAFAD4158DE13176A /* ConnectionView.swift */,
 				76823E0A4BE12F0D76D83B39 /* HubRowView.swift */,
 			);
@@ -432,6 +444,7 @@
 				C38000000000000000000E01 /* LockedStore.swift */,
 				C38000000000000000000F01 /* Mailbox.swift */,
 				C38000000000000000000801 /* DeviceGroup.swift */,
+				C39300000000000000000801 /* RecoveryCode.swift */,
 				C38000000000000000000901 /* DeviceSync.swift */,
 				C38000000000000000000701 /* Meeting.swift */,
 			);
@@ -577,6 +590,7 @@
 				C390000000000000000000E2 /* LocalBoardTests.swift in Sources */,
 				C391000000000000000000E2 /* BoardSyncTests.swift in Sources */,
 				C38000000000000000000602 /* DeviceSyncTests.swift in Sources */,
+				C39300000000000000000602 /* RecoveryTests.swift in Sources */,
 				0A4F7BC01D2E3F4051627384 /* EventStreamTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -595,6 +609,7 @@
 				C38000000000000000000E03 /* LockedStore.swift in Sources */,
 				C38000000000000000000F03 /* Mailbox.swift in Sources */,
 				C38000000000000000000803 /* DeviceGroup.swift in Sources */,
+				C39300000000000000000803 /* RecoveryCode.swift in Sources */,
 				C38000000000000000000903 /* DeviceSync.swift in Sources */,
 				C38000000000000000000703 /* Meeting.swift in Sources */,
 				23C217148172221B4B900580 /* ScopeWatchApp.swift in Sources */,
@@ -634,6 +649,7 @@
 				C38000000000000000000E02 /* LockedStore.swift in Sources */,
 				C38000000000000000000F02 /* Mailbox.swift in Sources */,
 				C38000000000000000000802 /* DeviceGroup.swift in Sources */,
+				C39300000000000000000802 /* RecoveryCode.swift in Sources */,
 				C38000000000000000000902 /* DeviceSync.swift in Sources */,
 				C38000000000000000000702 /* Meeting.swift in Sources */,
 				C390000000000000000000D2 /* WelcomeView.swift in Sources */,
@@ -641,8 +657,10 @@
 				C3800000000000000000A502 /* CodeScanner.swift in Sources */,
 				C3800000000000000000A302 /* AddDeviceView.swift in Sources */,
 				C3800000000000000000A202 /* DevicesView.swift in Sources */,
+				C3800000000000000000AD02 /* RecoveryView.swift in Sources */,
 				C3800000000000000000A102 /* Owner.swift in Sources */,
 				C3800000000000000000AC02 /* AddingDevice.swift in Sources */,
+				C3800000000000000000AF02 /* BoardDocument.swift in Sources */,
 				37CCE29C5AC17F89D8D743A5 /* AppStore.swift in Sources */,
 				B0A2D0CAC4E0000000000001 /* BoardCache.swift in Sources */,
 				95C06DA60F09FF53F8799BD1 /* BoardEmptyStateView.swift in Sources */,

@@ -58,21 +58,58 @@ lines like a board's, `{id, kind, board, ...}`, in order of `id`:
 | `device.mailbox` | `board` moved to `mailbox`; every device fills the new one |
 | `device.board_gone` | `board` was deleted on all devices |
 | `device.here` | nothing; it carries the device's new name |
+| `device.recovery` | device `to` is a recovery code; `mailbox` is its own mailbox, and `sealed` the packet (base64) that belongs there |
 
 On each sync a device
 
-1. fetches and sends the group's packets, then each board's;
+1. fetches and sends the group's packets, then each board's. After joining, it sends
+   nothing until it has fetched everything once;
 2. deletes boards that are gone, and joins ones it was invited to. If a board is here
    already, its changes are kept and sent;
 3. shares its own boards that aren't shared yet. If two devices did that for one board while
    apart, everybody uses the one with the lowest locked board id;
 4. lets every group member into every board, and removes from each board whoever was
-   removed from the group. The mailbox is told as well.
+   removed from the group. The mailbox is told as well. This happens between fetching a
+   board and sending to it, because a removal says how many of the device's packets count:
+   without the latest ones, whoever they let in would be shut out too.
 
 A device has one pair of keys for the group and all boards. They are only in its Keychain
 or Keystore, never in a backup. A restored device still has its boards, and is added again.
 
+## Recovery code
+
+A code is one more device in the group, which only exists on paper. Everything about it
+comes from 16 random bytes, the *secret*. `test/locked-sync/recovery/example.json` holds
+an example.
+
+- **Text.** The secret and the first 12 bits of SHA-256(`"scope recovery check v1"` ‖
+  secret), 5 bits a letter from `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, in seven groups of four.
+  When reading, case, dashes and spaces don't matter, O is 0, and I and L are 1.
+- **Keys.** HKDF(secret, no salt, info, 32), where info is `"scope recovery sign v1"` ‖ n
+  for the signing key and `"scope recovery seal v1"` ‖ n for the other. n is one byte, 0, or
+  the next number if those bytes aren't a P-256 private key.
+- **Mailbox.** Its id is HKDF with info `"scope recovery mailbox v1"`, at the address of the
+  group's mailbox. It holds one packet: nonce ‖ sealed ‖ tag, locked with HKDF info
+  `"scope recovery key v1"`. Inside is the invitation from step 5 above, followed by spaces
+  up to 2048 bytes.
+
+*Making one:* once the person has saved it, the device adds the code's device to the group,
+writes `device.recovery`, fills its mailbox, and lets it into every board like any other
+device. Then it removes older codes and deletes their mailboxes. Once a day each device checks that
+the packet is still there, puts it back if not, and tells that mailbox which devices there are.
+
+*Using one:* the new device acts as the code's device for a moment, in a temporary place. It
+fetches everything, adds a new device with keys of its own, and lets it into every board.
+Then it goes on as that device, and once it has all boards, removes the code's device. If this
+is cut short, the code can be used again. Two devices using one code at the same moment can
+spoil it, because both would use the same packet numbers.
+
+Mailboxes are emptied when no device used them for 180 days. A code can't bring back anything
+after that, or if the mailbox's owner lost it while no device was left.
+
 ## Not covered
+
+- Whoever has the recovery code can open all boards, until it is used or replaced.
 
 - Any device on the list can add and remove others.
 - A removed device keeps what it had. If it is offline, it finds out later.
