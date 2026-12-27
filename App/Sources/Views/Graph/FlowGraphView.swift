@@ -334,8 +334,9 @@ struct FlowGraphView: View {
     /// shared store (driving a layout rebuild + relation reload), and relation
     /// events bump `relationsVersion` to force a relation re-fetch.
     private func startEventStream() {
-        guard let client = store.client else { return }
         eventStream?.disconnect()
+        // Nothing else changes a board on this device.
+        guard let client = store.client, workspace?.isOnThisDevice != true else { return }
 
         let stream = client.makeEventStream()
         let storeRef = store
@@ -833,16 +834,6 @@ extension RelationType {
         switch self {
         case .relates_to: false
         default:          true
-        }
-    }
-
-    var inverse: RelationType {
-        switch self {
-        case .blocks:        .blocked_by
-        case .blocked_by:    .blocks
-        case .relates_to:    .relates_to
-        case .duplicates:    .duplicate_of
-        case .duplicate_of:  .duplicates
         }
     }
 

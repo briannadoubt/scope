@@ -1,0 +1,239 @@
+{
+  "about": "Written by the iOS app, for the other direction: everything it writes must be read by every version. The status changes last while the phone's clock is an hour behind.",
+  "now": "2026-12-01T12:00:00.000Z",
+  "events": [
+    {
+      "actor": "iPhone",
+      "hlc": "1796119201000-000000",
+      "id": "01M8RGR1783QFHF2BKNBD1E4DK",
+      "kind": "workspace.init",
+      "payload": {
+        "key": "KR",
+        "name": "Kitchen Remodel"
+      },
+      "ts": "2026-12-01T10:00:01.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119203000-000000",
+      "id": "01M8RGR35R8F8BJQ1SVNZ1NW0W",
+      "kind": "ticket.create",
+      "payload": {
+        "assignee": null,
+        "branch": null,
+        "description": "Oak \"or\" pine / maple",
+        "keyPrefix": "KR",
+        "labels": [],
+        "number": 1,
+        "parentId": null,
+        "prUrl": null,
+        "priority": "urgent",
+        "status": "backlog",
+        "ticketId": "01M8RGR26GXCESKYSK22N37NKG",
+        "ticketType": "epic",
+        "title": "Cabinets"
+      },
+      "ts": "2026-12-01T10:00:03.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119205000-000000",
+      "id": "01M8RGR548A4XKR5REEJJXN1H9",
+      "kind": "ticket.create",
+      "payload": {
+        "assignee": null,
+        "branch": null,
+        "description": "",
+        "keyPrefix": "KR",
+        "labels": [],
+        "number": 2,
+        "parentId": "01M8RGR26GXCESKYSK22N37NKG",
+        "prUrl": null,
+        "priority": "medium",
+        "status": "todo",
+        "ticketId": "01M8RGR450FGQ6087JJWE0D53E",
+        "ticketType": "story",
+        "title": "Pick a color 🎨"
+      },
+      "ts": "2026-12-01T10:00:05.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119207000-000000",
+      "id": "01M8RGR72REA5F922BXME8GZM5",
+      "kind": "ticket.create",
+      "payload": {
+        "assignee": null,
+        "branch": null,
+        "description": "",
+        "keyPrefix": "KR",
+        "labels": [],
+        "number": 3,
+        "parentId": null,
+        "prUrl": null,
+        "priority": "low",
+        "status": "todo",
+        "ticketId": "01M8RGR63G0P3AG4GC2MJZYES8",
+        "ticketType": "bug",
+        "title": "Call the plumber"
+      },
+      "ts": "2026-12-01T10:00:07.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119208000-000000",
+      "id": "01M8RGR820HWFJ46A9DVZEN6TN",
+      "kind": "ticket.set_field",
+      "payload": {
+        "field": "title",
+        "ticketId": "01M8RGR450FGQ6087JJWE0D53E",
+        "value": "Pick a paint"
+      },
+      "transactionId": "01M8RGR820M7W6X9HGQ2JJJMQJ",
+      "transactionIndex": 0,
+      "ts": "2026-12-01T10:00:08.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119208000-000001",
+      "id": "01M8RGR820616NA8F8996K81YD",
+      "kind": "ticket.set_field",
+      "payload": {
+        "field": "status",
+        "ticketId": "01M8RGR450FGQ6087JJWE0D53E",
+        "value": "done"
+      },
+      "transactionId": "01M8RGR820M7W6X9HGQ2JJJMQJ",
+      "transactionIndex": 1,
+      "ts": "2026-12-01T10:00:08.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119208000-000002",
+      "id": "01M8RGR8206JT0954NKEV0PBE1",
+      "kind": "ticket.set_field",
+      "payload": {
+        "field": "priority",
+        "ticketId": "01M8RGR450FGQ6087JJWE0D53E",
+        "value": "high"
+      },
+      "transactionId": "01M8RGR820M7W6X9HGQ2JJJMQJ",
+      "transactionIndex": 2,
+      "ts": "2026-12-01T10:00:08.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119208000-000003",
+      "id": "01M8RGR8205D66CSKHPF6V41TE",
+      "kind": "ticket.set_field",
+      "payload": {
+        "field": "assignee",
+        "ticketId": "01M8RGR450FGQ6087JJWE0D53E",
+        "value": "ana"
+      },
+      "transactionId": "01M8RGR820M7W6X9HGQ2JJJMQJ",
+      "transactionIndex": 3,
+      "ts": "2026-12-01T10:00:08.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119208000-000004",
+      "id": "01M8RGR820RC3FMR6B6FJ211RZ",
+      "kind": "transaction.commit",
+      "payload": {
+        "eventIds": [
+          "01M8RGR820HWFJ46A9DVZEN6TN",
+          "01M8RGR820616NA8F8996K81YD",
+          "01M8RGR8206JT0954NKEV0PBE1",
+          "01M8RGR8205D66CSKHPF6V41TE"
+        ],
+        "transactionId": "01M8RGR820M7W6X9HGQ2JJJMQJ"
+      },
+      "ts": "2026-12-01T10:00:08.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119209000-000000",
+      "id": "01M8RGR918ETTM53G1CFB0Z6JS",
+      "kind": "ticket.set_field",
+      "payload": {
+        "field": "assignee",
+        "ticketId": "01M8RGR450FGQ6087JJWE0D53E",
+        "value": null
+      },
+      "ts": "2026-12-01T10:00:09.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119209000-000001",
+      "id": "01M8RDAECGK2E1VSMNSV42KX1Z",
+      "kind": "ticket.set_field",
+      "payload": {
+        "field": "status",
+        "ticketId": "01M8RGR450FGQ6087JJWE0D53E",
+        "value": "in_review"
+      },
+      "ts": "2026-12-01T09:00:10.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119209000-000002",
+      "id": "01M8RDAFBREA4C3JVMFX1JYX07",
+      "kind": "ticket.delete",
+      "payload": {
+        "ticketId": "01M8RGR63G0P3AG4GC2MJZYES8"
+      },
+      "ts": "2026-12-01T09:00:11.000Z",
+      "v": 3
+    },
+    {
+      "actor": "iPhone",
+      "hlc": "1796119209000-000003",
+      "id": "01M8RDAGB0GF8CBDD7P818HGR3",
+      "kind": "workspace.set",
+      "payload": {
+        "name": "Kitchen"
+      },
+      "ts": "2026-12-01T09:00:12.000Z",
+      "v": 3
+    }
+  ],
+  "board": {
+    "tickets": [
+      {
+        "id": "KR-1",
+        "former_id": null,
+        "title": "Cabinets",
+        "status": "backlog",
+        "priority": "urgent",
+        "labels": [],
+        "parent": null,
+        "comments": [],
+        "held_by": null
+      },
+      {
+        "id": "KR-2",
+        "former_id": null,
+        "title": "Pick a paint",
+        "status": "in_review",
+        "priority": "high",
+        "labels": [],
+        "parent": "KR-1",
+        "comments": [],
+        "held_by": null
+      }
+    ],
+    "relations": []
+  }
+}

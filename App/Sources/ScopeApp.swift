@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct ScopeApp: App {
-    @State private var store = AppStore()
+    @State private var store = Self.openStore()
     #if os(iOS)
     private let watch = WatchLink()
     #endif
@@ -30,6 +30,12 @@ struct ScopeApp: App {
         #if os(macOS) || os(visionOS)
         .defaultSize(width: 1280, height: 800)
         #endif
+    }
+
+    private static func openStore() -> AppStore {
+        let store = AppStore()
+        store.openLocalBoards()
+        return store
     }
 
     /// DEBUG-only launch hook so headless tooling (e.g. xcodebuildmcp's

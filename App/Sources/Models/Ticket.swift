@@ -98,6 +98,8 @@ struct Ticket: Identifiable, Codable, Hashable {
     /// Display number (the N in `SCP-N`). The fallback sort key when `rank` is
     /// absent — mirrors the hub's `COALESCE(rank, number)` ordering (SCP-243).
     var number: Int?
+    /// The number it was made with, if another ticket had that number first.
+    var formerId: String?
     /// User-defined order within a status column. Fractional, so a single drag
     /// reorders one ticket without renumbering the rest. nil until first moved.
     var rank: Double?
@@ -107,6 +109,7 @@ struct Ticket: Identifiable, Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, title, type, status, priority, description, assignee, labels, number, rank
         case parentId   = "parent_id"
+        case formerId   = "former_id"
         case createdAt  = "created_at"
         case updatedAt  = "updated_at"
     }

@@ -14,7 +14,7 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// Long-form markdown overview.
     var overview: String?
     /// "online" or "local" from a hub on a computer; absent from a hosted hub,
-    /// where every board is online.
+    /// where every board is online. `onThisDevice` for a board of the app's own.
     var kind: String?
     /// The caller's role on an online board: owner, admin, member or viewer.
     var role: String?
@@ -30,6 +30,9 @@ struct Workspace: Identifiable, Codable, Hashable {
         case id, label, key, name, description, overview, kind, role, online
         case scopeDir = "scope_dir"
     }
+
+    static let onThisDevice = "device"
+    var isOnThisDevice: Bool { kind == Self.onThisDevice }
 
     /// The best display name: prefer `name`, fall back to `label`.
     var displayName: String {

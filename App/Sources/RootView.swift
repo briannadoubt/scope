@@ -13,22 +13,30 @@ struct RootView: View {
     }
 
     var body: some View {
-        Group {
-            if store.client == nil {
-                ConnectionView()
-            } else if Self.forcedGraphView {
-                // DEBUG launch hook (UITEST_VIEW=graph): jump straight to the
-                // graph full-screen so headless tooling can screenshot it.
-                NavigationStack { FlowGraphView() }
-            } else {
-                MainTabView()
-            }
+        // The offline banner (SCP-93) is here so that every screen has it. It is
+        // stacked above them because an inset would be drawn over their title bars.
+        VStack(spacing: 0) {
+            OfflineBanner()
+            screen
         }
-        // Offline banner (SCP-93). Lives at the root so it appears on every
-        // connected screen without each having to opt in, and takes its own
-        // space so it never covers a title.
-        .safeAreaInset(edge: .top, spacing: 0) { OfflineBanner() }
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: store.isOnline)
+    }
+
+    @ViewBuilder
+    private var screen: some View {
+        if store.client == nil, store.boardsOnThisDevice.isEmpty {
+            #if os(tvOS)
+            ConnectionView()
+            #else
+            WelcomeView()
+            #endif
+        } else if Self.forcedGraphView {
+            // DEBUG launch hook (UITEST_VIEW=graph): jump straight to the
+            // graph full-screen so headless tooling can screenshot it.
+            NavigationStack { FlowGraphView() }
+        } else {
+            MainTabView()
+        }
     }
 }
 
@@ -37,6 +45,7 @@ struct RootView: View {
 private struct MainTabView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.horizontalSizeClass) private var width
+    @State private var isStartingBoard = false
 
     var body: some View {
         TabView {
@@ -65,13 +74,21 @@ private struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        #if !os(tvOS)
+        .sheet(isPresented: $isStartingBoard) { StartBoardView().sheetSize() }
+        #endif
     }
 
     @ViewBuilder
     private var workspaceMenu: some View {
         Menu {
+            boardSection("On this \(Device.kind)", store.boardsOnThisDevice)
             boardSection("Online", store.workspaces.filter(store.isOnlineBoard))
             boardSection("On the hub's computer", store.workspaces.filter { !store.isOnlineBoard($0) })
+            #if !os(tvOS)
+            Divider()
+            Button("New Board", systemImage: "plus") { isStartingBoard = true }
+            #endif
         } label: {
             HStack(spacing: 6) {
                 if let key = store.selectedWorkspace?.key, !key.isEmpty {
@@ -124,6 +141,10 @@ private struct MainTabView: View {
 struct WorkspaceOverviewView: View {
     @Environment(AppStore.self) private var store
     @State private var showSwitcher = false
+    @State private var isRenaming = false
+    @State private var newName = ""
+    @State private var isDeleting = false
+    @State private var problem: String?
 
     var body: some View {
         Group {
@@ -142,7 +163,7 @@ struct WorkspaceOverviewView: View {
                             metadataRow(label: "Key", value: key)
                         }
                         metadataRow(label: "Name", value: ws.displayName)
-                        metadataRow(label: "Kept", value: store.isOnlineBoard(ws) ? "Online" : "On the hub's computer")
+                        metadataRow(label: "Kept", value: place(of: ws))
                         if let role = ws.role {
                             metadataRow(label: "Your role", value: role.capitalized)
                         }
@@ -173,14 +194,48 @@ struct WorkspaceOverviewView: View {
                             }
                         }
                     }
+
+                    if ws.isOnThisDevice {
+                        Section {
+                            Button("Rename Board") {
+                                newName = ws.displayName
+                                isRenaming = true
+                            }
+                            .disabled(!store.canEdit)
+                            Button("Delete Board", role: .destructive) { isDeleting = true }
+                        } footer: {
+                            Text("This board is only on this \(Device.kind). It is included in your device's backups.")
+                        }
+                    }
                 }
                 .navigationTitle("Overview")
+                .alert("Rename Board", isPresented: $isRenaming) {
+                    TextField("Name", text: $newName)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Rename") {
+                        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !name.isEmpty { attempt { try store.renameBoard(to: name) } }
+                    }
+                }
+                .alert("Delete “\(ws.displayName)”?", isPresented: $isDeleting) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Delete Board", role: .destructive) { attempt { try store.deleteBoard() } }
+                } message: {
+                    Text("Its tickets and history are deleted from this \(Device.kind). This can't be undone.")
+                }
+                .alert("Couldn't Change the Board", isPresented: .init(
+                    get: { problem != nil }, set: { if !$0 { problem = nil } }
+                )) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(problem ?? "")
+                }
                 .confirmationDialog(
                     "Switch Workspace",
                     isPresented: $showSwitcher,
                     titleVisibility: .visible
                 ) {
-                    ForEach(store.workspaces) { other in
+                    ForEach(store.allBoards) { other in
                         Button(other.displayName) {
                             store.selectedWorkspace = other
                         }
@@ -197,6 +252,15 @@ struct WorkspaceOverviewView: View {
             }
         }
         .task { await store.loadWorkspaces() }
+    }
+
+    private func place(of board: Workspace) -> String {
+        if board.isOnThisDevice { return "On this \(Device.kind)" }
+        return store.isOnlineBoard(board) ? "Online" : "On the hub's computer"
+    }
+
+    private func attempt(_ change: () throws -> Void) {
+        do { try change() } catch { problem = error.localizedDescription }
     }
 
     private func metadataRow(label: String, value: String) -> some View {
@@ -288,14 +352,17 @@ private struct HistoryEntryRow: View {
 
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
+    @State private var isConnecting = false
 
     var body: some View {
         Form {
             Section("Hub") {
                 if let url = store.client?.baseURL {
                     LabeledContent("URL", value: url.absoluteString)
+                    LabeledContent("Status", value: store.isOnline ? "Connected" : "Offline")
+                } else {
+                    Button("Connect to a Hub") { isConnecting = true }
                 }
-                LabeledContent("Status", value: store.isOnline ? "Connected" : "Offline")
                 // Only for a hub whose folder still uses the older two-way sync.
                 if let meta = store.hubMeta, !meta.hosted, meta.remoteSyncStatus != .notConfigured {
                     LabeledContent("Remote Task Sync", value: meta.remoteSyncDescription)
@@ -308,18 +375,21 @@ struct SettingsView: View {
                     set: { store.selectedWorkspace = $0 }
                 )) {
                     Text("None").tag(Optional<Workspace>.none)
-                    ForEach(store.workspaces) { ws in
+                    ForEach(store.allBoards) { ws in
                         Text(ws.displayName).tag(Optional(ws))
                     }
                 }
             }
 
-            Section {
-                Button("Disconnect", role: .destructive) {
-                    store.disconnect()
+            if store.client != nil {
+                Section {
+                    Button("Disconnect", role: .destructive) {
+                        store.disconnect()
+                    }
                 }
             }
         }
+        .sheet(isPresented: $isConnecting) { ConnectionView(isSheet: true).sheetSize() }
         .navigationTitle("Settings")
     }
 }

@@ -49,7 +49,7 @@ struct BoardView<Picker: View>: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.tickets.isEmpty, let problem = store.error {
                 ContentUnavailableView {
-                    Label("Can't Open This Board", systemImage: "wifi.exclamationmark")
+                    Label("Can't Open This Board", systemImage: workspace?.isOnThisDevice == true ? "exclamationmark.triangle" : "wifi.exclamationmark")
                 } description: {
                     Text(problem)
                 } actions: {
@@ -234,8 +234,9 @@ struct BoardView<Picker: View>: View {
     // MARK: - Event stream
 
     private func startEventStream() {
-        guard let client = store.client else { return }
         eventStream?.disconnect()
+        // Nothing else changes a board on this device.
+        guard let client = store.client, workspace?.isOnThisDevice != true else { return }
 
         let stream = client.makeEventStream()
         let storeRef = store

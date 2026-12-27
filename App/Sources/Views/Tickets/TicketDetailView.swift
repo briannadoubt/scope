@@ -135,12 +135,8 @@ struct TicketDetailView: View {
             // ── Metadata ──────────────────────────────────────────────
             Section("Details") {
                 if edits.isEditing {
-                    Picker("Type", selection: $edits.draftType) {
-                        ForEach(TicketType.allCases) { type in
-                            Text(type.rawValue.capitalized).tag(type)
-                        }
-                    }
-                    .pickerStyle(.menu)
+                    // A ticket keeps the type it was made with.
+                    metadataRow(label: "Type", value: ticket.type.rawValue.capitalized)
 
                     Picker("Status", selection: $edits.draftStatus) {
                         ForEach(store.boardColumns) { column in
@@ -156,6 +152,7 @@ struct TicketDetailView: View {
                     }
                     .pickerStyle(.menu)
                 } else {
+                    if let former = ticket.formerId { metadataRow(label: "Was", value: former) }
                     metadataRow(label: "Type",     value: ticket.type.rawValue.capitalized)
                     metadataRow(label: "Status",   value: statusLabel(ticket.status))
                     metadataRow(label: "Priority", value: ticket.priority.rawValue.capitalized)
@@ -319,7 +316,6 @@ struct TicketDetailView: View {
 
     private func beginEditing() {
         edits.draftTitle       = ticket.title
-        edits.draftType        = ticket.type
         edits.draftStatus      = ticket.status
         edits.draftPriority    = ticket.priority
         edits.draftDescription = ticket.description ?? ""
@@ -381,7 +377,6 @@ struct TicketDetailView: View {
 final class TicketEdits {
     var isEditing = false
     var draftTitle = ""
-    var draftType = TicketType.story
     var draftStatus = TicketStatus.backlog
     var draftPriority = TicketPriority.medium
     var draftDescription = ""

@@ -4,6 +4,8 @@
 
 ### Added
 
+- **The iPhone and iPad app works by itself.** Start a board in the app and it is
+  kept on that device, with no account, hub or connection. Hub boards still work next to it.
 - **Android app** in `Android/`, matching the iOS app. Build it from source for now.
 - **Invite-only hubs.** Set `SCOPE_SIGNUPS=invite` and new people need an invite to
   create an account. Existing accounts keep working. `scope-hub.fly.dev` is now invite only.
@@ -19,6 +21,13 @@
 - A ticket that had to be renumbered shows its old number, and searching for the
   old number finds it.
 - A change made by a newer Scope asks you to upgrade instead of being called corrupt.
+
+### Fixed
+
+- A board could not be rebuilt after deleting an epic that still had tickets. The
+  tickets now stay on the board, in no epic.
+- **iOS:** the offline banner no longer covers the title bar, and a ticket's type is
+  no longer shown as editable, since changing it was never saved.
 
 ## 0.11.0
 

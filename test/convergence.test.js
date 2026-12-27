@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import pg from 'pg';
 
 import { createTempScope } from './helpers.js';
-import { makeEvent, nextStamp, validateEvent } from '../src/event-schema.js';
+import { EVENT_FORMAT_VERSION, EVENT_KINDS, makeEvent, nextStamp, validateEvent } from '../src/event-schema.js';
 import { appendEvent, eventsDir, readAllEvents } from '../src/event-store.js';
 import { applyEvents, replayInto } from '../src/replay.js';
 import { canonicalMax, isTailAppend } from '../src/pg/incremental.js';
@@ -258,4 +258,11 @@ test('a change from a newer Scope is kept for after an upgrade, and nothing on i
     assert.equal(readAllEvents(eventsDir(a.scopeDir)).length, before);
     assert.equal(getMeta(a.db, 'sync_cursor:https://hub.test:w'), null, 'the page is fetched again next time');
   } finally { cleanup(); }
+});
+
+test('the iOS app knows every kind of change', () => {
+  const source = readFileSync(new URL('../App/Sources/Local/BoardEvent.swift', import.meta.url), 'utf8');
+  const listed = source.slice(source.indexOf('static let kinds'), source.indexOf('var isFromNewerVersion')).match(/"[a-z_.]+"/g);
+  assert.deepEqual(listed.map((kind) => kind.slice(1, -1)).sort(), [...EVENT_KINDS].sort());
+  assert.match(source, new RegExp(`formatVersion = ${EVENT_FORMAT_VERSION}\\b`));
 });
