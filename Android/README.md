@@ -18,7 +18,7 @@ Tests:
 ./gradlew :app:testDebugUnitTest :app:lintDebug
 ```
 
-`DeviceTest` checks the Android Keystore and network discovery, so it needs an
+`DeviceTest` checks the Android Keystore, Android's own cryptography and network discovery, so it needs an
 emulator or device. CI doesn't run it:
 
 ```bash
@@ -44,6 +44,7 @@ repository; it is public.
 | Folder | What it holds |
 |---|---|
 | `model/` | The hub's JSON |
+| `local/` | Boards kept on this device, and locking their changes for other devices. No screen sends them yet |
 | `net/` | HTTP, live updates (SSE), certificate rule, discovery, pairing |
 | `store/` | `AppStore` (what the screens show), work that outlives a screen (`Task`), saved connection, offline copy |
 | `ui/` | Compose screens |
@@ -66,6 +67,8 @@ repository; it is public.
 
 | Feature | Status |
 |---|---|
+| Start, rename and delete boards kept on this device, next to the hub's | Seen |
+| Lock changes for other devices and merge theirs | Tested against packets made by the command line and the iOS app. Not in any screen yet |
 | Connect with a hub address and API key | Seen |
 | Find hubs on the local network (`_scope._tcp`) | Seen, with an announcement made inside the emulator |
 | Pair with a 6-digit code and client certificate | Seen, including a wrong code, a revoked device, a connection that fails after pairing, and a hub with a new authority |
@@ -89,6 +92,8 @@ lookup on Android 13 and older has a unit test only.
 
 ### Different on purpose
 
+- Boards kept on this device are not in Android's backups, because the app keeps
+  everything out of them. On iOS they are part of the device's backup.
 - The type of an existing ticket is shown, not editable. The hub ignores
   changes to it.
 - Editing sends only the fields that changed, and asks before dropping edits,

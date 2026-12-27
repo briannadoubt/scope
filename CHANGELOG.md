@@ -7,6 +7,7 @@
 - **The iPhone and iPad app works by itself.** Start a board in the app and it is
   kept on that device, with no account, hub or connection. Hub boards still work next to it.
 - **Android app** in `Android/`, matching the iOS app. Build it from source for now.
+  It works by itself too: start a board and it is kept on the device, without a hub.
 - **A locked mailbox** (`scope mailbox`) where a board's devices will leave changes for
   each other. It can't open them, and anyone can run one. No app uses it yet.
 - **Invite-only hubs.** Set `SCOPE_SIGNUPS=invite` and new people need an invite to

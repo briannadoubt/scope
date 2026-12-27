@@ -429,6 +429,21 @@ class AppStoreTest {
     }
 
     @Test
+    fun theHubIsStillCheckedWhileABoardHereIsOpen() {
+        val store = runBlocking { signIn("t1") }
+        runBlocking { store.select(store.startBoard("Trip", "TRIP")) }
+        live(store) {
+            until("connected") { store.isOnline }
+            offline = true
+            until("the hub is gone") { !store.isOnline }
+            assertTrue(store.canEdit && store.error == null)
+            offline = false
+            until("the hub is back") { store.isOnline && store.hubProblem == null }
+            assertEquals("Trip", store.selected?.name)
+        }
+    }
+
+    @Test
     fun theHubsBoardOpenLastIsOpenedAgainNextToBoardsHere() = runBlocking {
         val store = signIn("t2")
         store.select(store.startBoard("Trip", "TRIP"))

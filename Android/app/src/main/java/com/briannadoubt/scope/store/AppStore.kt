@@ -339,7 +339,7 @@ class AppStore(
                 waiting(longest = 30_000) {
                     loadHubMeta()
                     loadWorkspaces()
-                    !hubAnswers && !isRefused
+                    !isRefused
                 }
                 return@collectLatest
             }
