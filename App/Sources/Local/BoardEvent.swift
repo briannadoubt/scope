@@ -109,6 +109,12 @@ enum ULID {
         let time = (0..<10).map { letters[Int((milliseconds >> Int64(5 * (9 - $0))) & 31)] }
         return String(time + (0..<16).map { _ in letters.randomElement()! })
     }
+
+    static func date(of id: String) -> Date? {
+        let digits = id.prefix(10).compactMap(letters.firstIndex(of:))
+        guard digits.count == 10 else { return nil }
+        return Date(timeIntervalSince1970: Double(digits.reduce(Int64(0)) { $0 << 5 | Int64($1) }) / 1000)
+    }
 }
 
 // MARK: - JSON

@@ -32,27 +32,38 @@ final class DeviceSync {
     struct Invitation: Codable, Equatable { let welcome: LockedBoard.Welcome, mailbox: MailboxPlace }
 
     enum Problem: LocalizedError {
-        case hasOtherDevices, notSyncing, unreadable
+        case hasOtherDevices, notSyncing, unreadable, unknownCode, usedCode
 
         var errorDescription: String? {
             switch self {
             case .hasOtherDevices: "This device already shares its boards with others. Stop syncing on it first, in Settings."
             case .notSyncing: "This device doesn't share its boards."
             case .unreadable: "Scope couldn't open what it needs to sync one of your boards. Close Scope and open it again."
+            case .unknownCode: "There are no boards for this code in that mailbox. Check the code, and the mailbox if you use your own."
+            case .usedCode: "This code doesn't work anymore. It was used, or replaced by a newer one."
             }
         }
     }
 
     private(set) var status = Status.off
     private(set) var members: [Member] = []
+    /// Whether a recovery code can bring the boards back, and since when.
+    private(set) var hasRecoveryCode = false
+    private(set) var recoveryCodeDate: Date?
 
     @ObservationIgnored weak var keeper: BoardKeeper?
     @ObservationIgnored private var group: DeviceGroup?
     @ObservationIgnored private var boards: [String: BoardSync] = [:]
     @ObservationIgnored private var unreadable: Set<String> = []
+    /// Joined, but not yet with everything there is. Until then nothing may be sent, because
+    /// a recovery code may have been used before and has to go on where it was.
+    @ObservationIgnored private var arriving: Set<String> = []
+    /// When and for whom the recovery code's mailbox was last looked after.
+    @ObservationIgnored private var recoveryCheck: (day: Int, members: [String])?
     @ObservationIgnored private var mailboxes: [MailboxPlace: Mailbox] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var isBusy = false
+    @ObservationIgnored private var lastProblem: Error?
     @ObservationIgnored private var isWoken = false
     @ObservationIgnored private var sleeper: CheckedContinuation<Void, Never>?
 
@@ -125,6 +136,7 @@ final class DeviceSync {
         guard canJoin else { throw Problem.hasOtherDevices }
         try reset()
         group = try DeviceGroup(joining: invitation.welcome, as: device, mailbox: invitation.mailbox, in: folder, secrets: secrets)
+        arriving = [group!.locked.id]
         status = .syncing
         listMembers()
         wake()
@@ -141,9 +153,14 @@ final class DeviceSync {
 
     /// Goes back to keeping boards only here. The other devices are told if they can be.
     func leave() async throws {
-        if let group, status != .removed, group.locked.canSend, group.locked.members.count > 1 {
-            try group.store.change { try $0.remove(group.device.id) }
-            try? await exchange(group)
+        if let group, status != .removed, group.locked.canSend {
+            if group.people.count > 1 {
+                try group.store.change { try $0.remove(group.device.id) }
+                try? await exchange(group)
+            } else {
+                // Nobody would keep what a recovery code finds up to date anymore.
+                for recovery in group.recoveries { try? await mailbox(recovery.mailbox, group.device).delete() }
+            }
         }
         try reset()
         status = .off
@@ -153,6 +170,7 @@ final class DeviceSync {
     /// The boards stay. Only what ties them to other devices goes.
     private func reset() throws {
         (group, boards, mailboxes, unreadable) = (nil, [:], [:], [])
+        (arriving, recoveryCheck) = ([], nil)
         try DeviceGroup.forget(in: folder, secrets: secrets)
         for board in keeper?.boardsToSync ?? [] {
             let locked = BoardSync.lockedFolder(in: localBoards.folder(of: board.id))
@@ -161,11 +179,112 @@ final class DeviceSync {
     }
 
     private func listMembers() {
+        let recovery = status == .removed ? nil : group?.recoveries.last
+        (hasRecoveryCode, recoveryCodeDate) = (recovery != nil, recovery?.made)
         guard let group else { members = []; return }
         // After being removed, the others are no longer this device's to change.
-        members = group.locked.members.filter { status != .removed || $0 == group.device.id }.map {
+        members = group.people.filter { status != .removed || $0 == group.device.id }.map {
             Member(id: $0, name: $0 == group.device.id ? Device.name : group.locked.names[$0] ?? "New device", isThisDevice: $0 == group.device.id)
         }.sorted { ($0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.isThisDevice ? 0 : 1, $1.name, $1.id) }
+    }
+
+    // MARK: Recovery codes
+
+    /// Makes a code the person has saved work, and older ones stop working. The boards are
+    /// in their mailboxes when this returns. The same code can be tried again after an error.
+    func use(_ code: RecoveryCode) async throws {
+        if group == nil || status == .removed { try await prepareToAdd() } else { try await exchange(group!) }
+        guard let group else { throw Problem.notSyncing }
+        let older = group.recoveries.filter { $0.device != code.device.id }
+        if !group.recoveries.contains(where: { $0.device == code.device.id }) {
+            let welcome = try group.store.change { try $0.add(code.device.card) }
+            let packet = try code.lock(Invitation(welcome: welcome, mailbox: group.store.mailbox))
+            try group.keep(code, packet, at: code.place(at: group.store.mailbox.address))
+        }
+        try await lookAfter(group.recoveries.first { $0.device == code.device.id }!, group)
+        try await syncAll()
+        // Only once the new one is good for something.
+        try retire(older)
+        wake()
+    }
+
+    private func retire(_ codes: [DeviceGroup.Recovery]) throws {
+        guard let group, !codes.isEmpty else { return }
+        group.leftovers += codes.map(\.mailbox)
+        try group.store.change { for code in codes { try $0.remove(code.device) } }
+        try settle()
+        listMembers()
+    }
+
+    /// Gets all boards back with a recovery code. For that long, the code is a device of its
+    /// own which lets this one in. After that the code is of no use to anybody.
+    func restore(with code: RecoveryCode, address: URL = MailboxPlace.standard) async throws {
+        guard canJoin else { throw Problem.hasOtherDevices }
+        let page: MailboxPage
+        do {
+            page = try await connect(code.place(at: address), code.device).packets(after: 0, wait: false)
+        } catch MailboxError.noMailbox {
+            throw Problem.unknownCode
+        } catch let error as MailboxError where [.deleted, .removed, .notADevice].contains(error) {
+            throw Problem.usedCode
+        }
+        guard let invitation = page.packets.lazy.compactMap(code.open).first else { throw Problem.unknownCode }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Restoring-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let keeper = PassingBoards()
+        let paper = DeviceSync(
+            localBoards: LocalBoards(root: folder.appending(path: "Boards")), folder: folder.appending(path: "Devices"),
+            secrets: PassingDeviceKeys(), connect: connect
+        )
+        paper.keeper = keeper
+        try paper.join(invitation, as: code.device)
+        do { try await paper.syncAll() } catch MailboxError.removed { throw Problem.usedCode }
+        let device = DeviceKeys()
+        let way = try await paper.add(device.card)
+        try await paper.syncAll()
+
+        try join(way, as: device)
+        // From here on this device can finish by itself, so what goes wrong shows in Settings.
+        guard (try? await syncAll()) != nil, let group, group.shares.keys.allSatisfy({ boards[$0] != nil }) else { return }
+        try retire(group.recoveries.filter { $0.device == code.device.id })
+        wake()
+    }
+
+    /// Makes sure what the code needs is still in its mailbox, and that every device can
+    /// put it back there.
+    private func lookAfter(_ recovery: DeviceGroup.Recovery, _ group: DeviceGroup) async throws {
+        let mailbox = mailbox(recovery.mailbox, group.device)
+        let allowed = Self.keys(group.locked.members, group.locked)
+        do {
+            let page = try await mailbox.packets(after: 0, wait: false)
+            try await mailbox.setDevices(add: allowed, remove: Self.keys(group.locked.removed, group.locked))
+            if page.packets.isEmpty { try await mailbox.add([recovery.packet]) }
+        } catch MailboxError.noMailbox {
+            _ = try await mailbox.create(for: allowed)
+            try await mailbox.add([recovery.packet])
+        }
+    }
+
+    /// Once a day, and whenever a device came or went.
+    private func lookAfterRecovery(_ group: DeviceGroup) async throws {
+        let now = (day: Int(Date().timeIntervalSince1970 / 86400), members: group.locked.members)
+        guard group.locked.canSend, recoveryCheck.map({ $0 != now }) ?? true else { return }
+        for recovery in group.recoveries {
+            do { try await lookAfter(recovery, group) } catch let error as MailboxError {
+                // Another device does it, or the code was just replaced.
+                guard [.notADevice, .removed, .deleted, .exists].contains(error) else { throw error }
+            }
+        }
+        recoveryCheck = now
+    }
+
+    /// Syncs everything now, and says what went wrong if not all of it worked.
+    private func syncAll() async throws {
+        while isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        try Task.checkCancellation()
+        lastProblem = nil
+        guard await syncOnce() else { throw lastProblem ?? Problem.notSyncing }
     }
 
     // MARK: Boards
@@ -279,10 +398,11 @@ final class DeviceSync {
             // Only now that the others can know why it's gone.
             for place in group.leftovers {
                 do { try await connect(place, group.device).delete() } catch let error as MailboxError {
-                    guard [.noMailbox, .deleted, .removed].contains(error) else { throw error }
+                    guard [.noMailbox, .deleted, .removed, .notADevice].contains(error) else { throw error }
                 }
                 group.leftovers.removeAll { $0 == place }
             }
+            try await lookAfterRecovery(group)
         } catch { problems.append(error) }
         listMembers()
         keeper?.boardsChanged()
@@ -298,6 +418,7 @@ final class DeviceSync {
     private static func isOffline(_ error: Error) -> Bool { error is URLError || error is CancellationError }
 
     private func show(_ error: Error) {
+        lastProblem = error
         switch error {
         case MailboxError.removed:
             status = .removed
@@ -310,7 +431,7 @@ final class DeviceSync {
     /// Makes boards and devices match: every board is shared with every device, and with
     /// no device that was removed.
     private func settle() throws {
-        guard let group, let keeper, group.locked.canSend else { return }
+        guard let group, let keeper, group.locked.canSend, !arriving.contains(group.locked.id) else { return }
         try group.sayName()
         let (me, gone) = (group.device.id, group.goneBoards)
         for board in keeper.boardsToSync where gone.contains(board.id) {
@@ -342,11 +463,18 @@ final class DeviceSync {
             let here = keeper.boardsToSync.first { $0.id == id }
             let sync = try BoardSync(joining: way.welcome, as: group.device, mailbox: way.mailbox, in: localBoards.folder(of: id), board: here)
             boards[id] = sync
+            arriving.insert(sync.locked.id)
             if here == nil { keeper.boardArrived(sync.board) }
         }
         guard let sync = boards[id] else { return }
         if sync.store.mailbox != ways[0].mailbox { try sync.store.startMailboxOver(at: ways[0].mailbox) }
-        guard sync.locked.canSend else { return }
+    }
+
+    /// Lets every device of the group into a board, and nobody who was removed. Only right
+    /// after fetching: removing a device says how many of its packets count, so one that
+    /// isn't here yet would be lost, and with it whoever that packet let in.
+    private func matchDevices(_ sync: BoardSync) throws {
+        guard let group, sync.locked.canSend, let ways = group.shares[sync.board.id], ways[0].welcome.board == sync.locked.id else { return }
         for member in group.locked.members where !ways.contains(where: { $0.to == member }) {
             guard let card = group.locked.card(of: member), !sync.locked.removed.contains(member) else { continue }
             try group.share(sync, with: member, try sync.add(card))
@@ -356,10 +484,12 @@ final class DeviceSync {
 
     // MARK: One mailbox
 
-    private func mailbox(_ store: LockedStore) -> Mailbox {
-        if let known = mailboxes[store.mailbox] { return known }
-        let made = connect(store.mailbox, store.locked.device)
-        mailboxes[store.mailbox] = made
+    private func mailbox(_ store: LockedStore) -> Mailbox { mailbox(store.mailbox, store.locked.device) }
+
+    private func mailbox(_ place: MailboxPlace, _ device: DeviceKeys) -> Mailbox {
+        if let known = mailboxes[place] { return known }
+        let made = connect(place, device)
+        mailboxes[place] = made
         return made
     }
 
@@ -371,7 +501,10 @@ final class DeviceSync {
         try await exchange(sync.store, take: {
             try sync.receive($0)
             self.keeper?.boardsChanged()
-        }, prepare: { try sync.packetsToSend() })
+        }, prepare: {
+            try self.matchDevices(sync)
+            try sync.packetsToSend()
+        })
     }
 
     private func exchange(
@@ -407,6 +540,7 @@ final class DeviceSync {
             }
         }
         guard store.mailbox == place else { return }
+        arriving.remove(store.locked.id)
         try prepare()
         if store.locked.canSend {
             let known = store.progress.devices

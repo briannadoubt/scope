@@ -123,7 +123,7 @@ final class AddingDevice {
         }
     }
 
-    private static func explain(_ error: Error) -> String {
+    static func explain(_ error: Error) -> String {
         switch error {
         case let error as URLError where error.code == .notConnectedToInternet:
             "This device isn't connected to the internet. Connect it and try again."

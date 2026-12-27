@@ -13,15 +13,23 @@ actor TestMailboxes: MeetingPlace {
     var meetings: [String: [Data]] = [:]
     var downAddresses: Set<URL> = []
     var limit = Int.max
+    /// How many more requests get an answer before the connection is gone.
+    var requestsLeft = Int.max
 
     func setDown(_ address: URL, _ isDown: Bool) { if isDown { downAddresses.insert(address) } else { downAddresses.remove(address) } }
     func setLimit(_ limit: Int) { self.limit = limit }
+    func answerOnly(_ count: Int) { requestsLeft = count }
+    private func answer() throws {
+        guard requestsLeft > 0 else { throw URLError(.notConnectedToInternet) }
+        if requestsLeft < .max { requestsLeft -= 1 }
+    }
     func loseEverything() { boxes = [:] }
     var everything: [Data] { boxes.values.flatMap(\.packets) + meetings.values.joined() }
 
     nonisolated func mailbox(_ place: MailboxPlace, _ device: DeviceKeys) -> Mailbox { Client(server: self, place: place, key: device.card.sign) }
 
     func use<Result: Sendable>(_ place: MailboxPlace, _ key: Data, _ work: @Sendable (inout Box) throws -> Result) throws -> Result {
+        try answer()
         guard !downAddresses.contains(place.address) else { throw URLError(.cannotConnectToHost) }
         guard var box = boxes[place.id] else { throw MailboxError.noMailbox }
         if box.isDeleted { throw MailboxError.deleted }
@@ -33,6 +41,7 @@ actor TestMailboxes: MeetingPlace {
     }
 
     func create(_ place: MailboxPlace, _ devices: Set<Data>) throws -> String {
+        try answer()
         guard !downAddresses.contains(place.address) else { throw URLError(.cannotConnectToHost) }
         guard boxes[place.id] == nil else { throw MailboxError.exists }
         let box = Box(allowed: devices)
@@ -209,6 +218,23 @@ struct DeviceSyncTests {
         try await pair(cat, ben)
         await turns(cat, ben, ana)
         #expect(ben.titles("Kitchen") == ["Mine", "Secret"] && ana.titles("Kitchen") == ben.titles("Kitchen"))
+    }
+
+    /// Ana hears of the removal before she has what the removed device did on the board.
+    @Test func whatARemovedDeviceDidBeforeStillCounts() async throws {
+        let ana = Phone(server), ben = Phone(server), cat = Phone(server)
+        _ = try ana.start("Kitchen")
+        try await pair(ana, ben)
+        await turns(ana, ben)
+        try await pair(ben, cat)
+        try ben.add("From Ben", to: "Kitchen")
+        await turns(ben, cat)
+        try cat.sync.remove(try #require(ben.sync.members.first { $0.isThisDevice }).id)
+        await turns(cat)
+        await turns(ana, cat)
+        try ana.add("From Ana", to: "Kitchen")
+        await turns(ana, cat)
+        #expect(ana.titles("Kitchen") == ["From Ana", "From Ben"] && cat.titles("Kitchen") == ana.titles("Kitchen"))
     }
 
     @Test func oneMailboxBeingDownDoesNotHoldUpOthers() async throws {
