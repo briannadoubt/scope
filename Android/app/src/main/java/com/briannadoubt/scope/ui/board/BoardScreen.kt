@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,12 +127,22 @@ private fun Board(store: AppStore, open: OpenTicket, onSwitch: (Workspace) -> Un
 private fun CantOpen(store: AppStore, error: String, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     EmptyState(Icons.Outlined.ErrorOutline, "Can't open this board", error, modifier) {
+        // Reading the same file again gives the same answer.
+        if (store.selected?.isOnThisDevice == true) return@EmptyState
         Button({ scope.launch { store.loadTickets() } }, enabled = !store.isLoading) { Text("Try again") }
     }
 }
 
 @Composable
 private fun EmptyBoard(board: Workspace, canEdit: Boolean, modifier: Modifier, onCreate: () -> Unit) {
+    // Agents work through a hub, so a board of this device's own is planned by hand.
+    if (board.isOnThisDevice) {
+        EmptyState(
+            Icons.Outlined.Layers, "Add your first ticket",
+            "Everything you add is kept on this device, and works without a connection.", modifier,
+        ) { Button(onCreate, Modifier.fillMaxWidth(), enabled = canEdit) { Text("Add a ticket") } }
+        return
+    }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var isCopied by remember { mutableStateOf(false) }

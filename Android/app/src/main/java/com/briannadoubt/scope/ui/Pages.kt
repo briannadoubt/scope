@@ -25,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,7 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,14 +64,55 @@ fun OverviewScreen(store: AppStore, onSwitch: (Workspace) -> Unit) {
             Section("Board") {
                 board.key?.takeIf { it.isNotEmpty() }?.let { Fact("Key", it) }
                 Fact("Name", board.displayName)
-                Fact("Kept", if (store.isOnlineBoard(board)) "Online" else "On the hub's computer")
+                Fact("Kept", if (board.isOnThisDevice) "On this device" else if (store.isOnlineBoard(board)) "Online" else "On the hub's computer")
                 board.role?.let { role -> Fact("Your role", role.replaceFirstChar { it.uppercase() }) }
                 board.scopeDir?.let { Fact("Folder", it) }
             }
             board.description?.takeIf { it.isNotBlank() }?.let { Section("Description") { Text(it) } }
             board.overview?.takeIf { it.isNotBlank() }?.let { Section("Overview") { Markdown(it) } }
+            if (board.isOnThisDevice) DeviceBoardActions(store, board)
         }
     }
+}
+
+@Composable
+private fun DeviceBoardActions(store: AppStore, board: Workspace) {
+    val task = store.task("board ${board.id}")
+    // The new name while it is being typed.
+    var name by rememberSaveable { mutableStateOf<String?>(null) }
+    var isDeleting by rememberSaveable { mutableStateOf(false) }
+    task.problem?.let { ErrorNote(it, task::clear) }
+    OutlinedButton({ name = board.displayName }, Modifier.fillMaxWidth(), enabled = store.canEdit && !task.isRunning) { Text("Rename board") }
+    OutlinedButton(
+        { isDeleting = true }, Modifier.fillMaxWidth(), enabled = !task.isRunning,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+    ) { Text("Delete board") }
+    Text(
+        "This board is only on this device, and Android’s backups leave it out.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    name?.let { typed ->
+        AlertDialog(
+            onDismissRequest = { name = null },
+            title = { Text("Rename board") },
+            text = { OutlinedTextField(typed, { name = it }, label = { Text("Name") }, singleLine = true) },
+            confirmButton = {
+                TextButton({ name = null; task.run { store.renameBoard(typed.trim()) } }, enabled = typed.isNotBlank()) { Text("Rename") }
+            },
+            dismissButton = { TextButton({ name = null }) { Text("Cancel") } },
+        )
+    }
+    if (isDeleting) AlertDialog(
+        onDismissRequest = { isDeleting = false },
+        title = { Text("Delete “${board.displayName}”?") },
+        text = { Text("Its tickets and history are deleted from this device. This can’t be undone.") },
+        confirmButton = {
+            TextButton({ isDeleting = false; task.run { store.deleteBoard() } }) {
+                Text("Delete board", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton({ isDeleting = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -132,20 +174,25 @@ private fun HistoryRow(entry: HistoryEntry) {
 }
 
 @Composable
-fun SettingsScreen(store: AppStore, hasEdits: Boolean, onSwitch: (Workspace) -> Unit) {
+fun SettingsScreen(store: AppStore, hasEdits: Boolean, onSwitch: (Workspace) -> Unit, onConnect: () -> Unit) {
     var leaving by remember { mutableStateOf(false) }
     Scaffold(topBar = { TopAppBar({ Text("Settings") }) }) { padding ->
         Page(Modifier.padding(padding)) {
+            val hub = store.client
             Section("Hub") {
-                store.client?.let { Fact("Address", it.baseUrl.toString().trimEnd('/')) }
+                if (hub == null) {
+                    OutlinedButton(onConnect, Modifier.fillMaxWidth()) { Text("Connect to a hub") }
+                    return@Section
+                }
+                Fact("Address", hub.baseUrl.toString().trimEnd('/'))
                 Fact("Status", if (store.isOnline) "Connected" else "Offline")
                 store.hubMeta?.version?.takeIf { it.isNotEmpty() }?.let { Fact("Hub version", it) }
                 store.hubMeta?.remoteSyncDescription?.let { Fact("Remote task sync", it) }
             }
-            if (store.workspaces.isNotEmpty()) Section("Board") {
-                Choice("Open board", store.selected, store.workspaces, { it?.displayName ?: "None" }) { it?.let(onSwitch) }
+            if (store.allBoards.isNotEmpty()) Section("Board") {
+                Choice("Open board", store.selected, store.allBoards, { it?.displayName ?: "None" }) { it?.let(onSwitch) }
             }
-            OutlinedButton({ leaving = true }, Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+            if (hub != null) OutlinedButton({ leaving = true }, Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                 Text("Disconnect")
             }
             Text("Scope ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -156,9 +203,9 @@ fun SettingsScreen(store: AppStore, hasEdits: Boolean, onSwitch: (Workspace) -> 
         title = { Text("Disconnect from this hub?") },
         text = {
             val edits = if (hasEdits) " Your unsaved changes to a ticket will be lost." else ""
-            Text("This removes the saved key and the saved boards from this device. Nothing on the hub changes.$edits")
+            Text("This removes the saved key and the copies of the hub’s boards from this device. Nothing on the hub changes.$edits")
         },
-        confirmButton = { TextButton({ store.disconnect() }) { Text("Disconnect") } },
+        confirmButton = { TextButton({ leaving = false; store.disconnect() }) { Text("Disconnect") } },
         dismissButton = { TextButton({ leaving = false }) { Text("Cancel") } },
     )
 }

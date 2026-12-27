@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import com.briannadoubt.scope.local.BoardException
+import com.briannadoubt.scope.local.LocalBoard
+import com.briannadoubt.scope.local.LocalBoards
 import com.briannadoubt.scope.model.BoardColumn
 import com.briannadoubt.scope.model.BoardResponse
 import com.briannadoubt.scope.model.CreateTicket
@@ -37,10 +40,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
 import java.time.Instant
 
 /** Everything the screens show, and every change they can make. Used from the main thread. */
@@ -49,6 +55,8 @@ class AppStore(
     private val connections: ConnectionStore,
     private val cache: BoardCache,
     private val identities: IdentityStore,
+    private val localBoards: LocalBoards,
+    private val settings: KeyValues,
     /** Outlives the screens, so what the user asked for isn't cut off by rotating. */
     private val background: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -61,11 +69,21 @@ class AppStore(
         private set
     var hubMeta by mutableStateOf<HubMeta?>(null)
         private set
+
+    /** The hub's boards. */
     var workspaces by mutableStateOf<List<Workspace>>(emptyList())
         private set
     /** Tells a hub with no boards from one whose boards haven't loaded. */
     var hasLoadedWorkspaces by mutableStateOf(false)
         private set
+
+    /** The boards kept on this device, by name. */
+    var boardsOnThisDevice by mutableStateOf<List<Workspace>>(emptyList())
+        private set
+    private var boardsHere = emptyList<LocalBoard>()
+    private val localEdits = Mutex()
+    val allBoards: List<Workspace> get() = boardsOnThisDevice + workspaces
+
     var selected by mutableStateOf<Workspace?>(null)
         private set
     var tickets by mutableStateOf<List<Ticket>>(emptyList())
@@ -75,6 +93,10 @@ class AppStore(
     var isLoading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
+        private set
+
+    /** What went wrong with the hub last, also while a board on this device is on screen. */
+    var hubProblem by mutableStateOf<String?>(null)
         private set
 
     /** When the board on screen was saved, if it is a saved copy and not live. */
@@ -115,19 +137,93 @@ class AppStore(
 
     val isOnline: Boolean get() = hasNetwork && hubAnswers
 
-    /** A saved copy and a viewer's board can't be changed. */
-    val canEdit: Boolean get() = selected != null && isOnline && savedCopyDate == null && selected?.role != "viewer"
+    /** A saved copy and a viewer's board can't be changed. A board on this device needs no hub. */
+    val canEdit: Boolean
+        get() = if (selected?.isOnThisDevice == true) isBoardShown
+        else selected != null && isOnline && savedCopyDate == null && selected?.role != "viewer"
 
     /** Whether a board is kept online, not on the computer running the hub. */
-    fun isOnlineBoard(workspace: Workspace): Boolean = hubMeta?.hosted == true || workspace.kind == "online"
+    fun isOnlineBoard(workspace: Workspace): Boolean =
+        !workspace.isOnThisDevice && (hubMeta?.hosted == true || workspace.kind == "online")
 
     /** The one task with this name. A rebuilt screen asks for it again and finds it as it was. */
     fun task(name: String): Task = tasks.getOrPut(name) { Task(background) }
+
+    // Boards on this device
+
+    /** The board on screen, if it is kept on this device. */
+    private val localBoard: LocalBoard?
+        get() = selected?.takeIf { it.isOnThisDevice }?.let { board -> boardsHere.firstOrNull { it.id == board.id } }
+
+    /** Opens the boards kept on this device, and shows the one that was open last. */
+    private suspend fun openLocalBoards() {
+        boardsHere = withContext(io) { localBoards.open() }
+        listLocalBoards()
+        val last = settings[LAST_BOARD]
+        boardsOnThisDevice.firstOrNull { it.id == last }?.let(::show)
+    }
+
+    private fun listLocalBoards() {
+        boardsOnThisDevice = boardsHere.map { it.workspace }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
+    }
+
+    /** Makes a board on this device. It doesn't need a hub, and isn't on screen until it is opened. */
+    suspend fun startBoard(name: String, key: String): Workspace {
+        val board = saving { localBoards.start(name, key) }
+        boardsHere = boardsHere + board
+        listLocalBoards()
+        return board.workspace
+    }
+
+    suspend fun renameBoard(name: String) {
+        edit(localBoard ?: return) { rename(name) }
+        listLocalBoards()
+    }
+
+    /** Deletes the board on screen, which must be on this device. */
+    suspend fun deleteBoard() {
+        val board = localBoard ?: return
+        localEdits.withLock { saving { localBoards.delete(board) } }
+        boardsHere = boardsHere - board
+        listLocalBoards()
+        if (selected?.id == board.id) select(allBoards.firstOrNull())
+    }
+
+    /** One change at a time. They are saved before they are shown. */
+    private suspend fun <T> edit(board: LocalBoard, change: LocalBoard.() -> T): T = try {
+        localEdits.withLock { saving { board.change() } }
+    } finally {
+        // It may have been saved even if nobody is waiting for it any more.
+        showLocalBoard()
+    }
+
+    private suspend fun <T> saving(work: () -> T): T = withContext(io) {
+        try {
+            work()
+        } catch (_: IOException) {
+            throw BoardException.NotSaved()
+        }
+    }
+
+    /** Shows the selected board as it is now, if it is on this device. Returns whether it is. */
+    private fun showLocalBoard(): Boolean {
+        val board = localBoard ?: return false
+        val state = board.state
+        val problem = board.problem
+        selected = board.workspace
+        error = problem?.message
+        columns = state.columns.filter { it.kind != "cancelled" }.ifEmpty { BoardColumn.defaults }
+        tickets = if (problem == null) state.tickets else emptyList()
+        relations = state.relations.groupBy { it.from }.mapValues { (_, all) -> all.map { TicketRelation(it.type, it.to) } }
+        isBoardShown = problem == null
+        return true
+    }
 
     // Connection
 
     suspend fun restore() {
         try {
+            openLocalBoards()
             val saved = withContext(io) { connections.load() } ?: return
             install(makeClient(saved), saved.workspaceId)
             isReady = true
@@ -136,8 +232,9 @@ class AppStore(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             // Never crash here: it would happen again at every launch.
-            error = e.userMessage
+            reportHub(e)
         } finally {
+            if (client == null && selected == null) boardsOnThisDevice.firstOrNull()?.let(::show)
             isReady = true
         }
     }
@@ -160,11 +257,14 @@ class AppStore(
         val remembered = connection.copy(caFingerprint = authority)
         install(if (remembered == connection) candidate else makeClient(remembered), connection.workspaceId)
         hubMeta = decodedMeta
+        hubProblem = null
         withContext(io) {
             connections.save(remembered)
             cache.save(meta, "api/meta", candidate.cacheKey)
             cache.save(boards, "api/workspaces", candidate.cacheKey)
         }
+        // Someone who connects wants to see that hub's boards.
+        if (localBoard != null) select(preferred(decodedBoards) ?: selected)
         show(decodedBoards)
     }
 
@@ -172,7 +272,9 @@ class AppStore(
         tasks.values.forEach(Task::cancel)
         tasks.clear()
         client = null
+        hubProblem = null
         reset()
+        if (selected == null) boardsOnThisDevice.firstOrNull()?.let(::show)
         hubMeta = null
         cache.clear()
         connections.clear()
@@ -200,8 +302,11 @@ class AppStore(
         preferredBoard = null
         workspaces = emptyList()
         hasLoadedWorkspaces = false
-        selected = null
-        clearBoard()
+        // A board on this device has nothing to do with the hub, so it stays on screen.
+        if (localBoard == null) {
+            selected = null
+            clearBoard()
+        }
     }
 
     private fun clearBoard(): Int {
@@ -229,6 +334,15 @@ class AppStore(
             if (hub == null) return@collectLatest
             val isBack = network && !hadNetwork
             hadNetwork = network
+            if (localBoard != null) {
+                // Nothing else changes this board. The hub's are only listed next to it.
+                waiting(longest = 30_000) {
+                    loadHubMeta()
+                    loadWorkspaces()
+                    !hubAnswers && !isRefused
+                }
+                return@collectLatest
+            }
             if (board == null) {
                 // The hub may be starting, or about to get its first board. Choosing one ends this.
                 waiting(longest = 15_000) {
@@ -312,10 +426,9 @@ class AppStore(
         try {
             val list = loadAndSave<List<Workspace>>("api/workspaces", hub)
             if (hub !== client) return
-            if (selected == null) {
-                hubAnswers = true
-                error = null
-            }
+            hubProblem = null
+            if (selected == null || localBoard != null) hubAnswers = true
+            if (selected == null) error = null
             show(list)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -329,10 +442,13 @@ class AppStore(
     private suspend fun show(list: List<Workspace>) {
         workspaces = list
         hasLoadedWorkspaces = true
+        if (localBoard != null) return
         val current = list.firstOrNull { it.id == selected?.id }
         if (current != null) selected = current
-        else select(list.firstOrNull { it.id == preferredBoard } ?: list.firstOrNull())
+        else select(preferred(list) ?: boardsOnThisDevice.firstOrNull())
     }
+
+    private fun preferred(list: List<Workspace>) = list.firstOrNull { it.id == preferredBoard } ?: list.firstOrNull()
 
     /** Switches boards for the user, and remembers it even if the screen is rebuilt meanwhile. */
     fun open(workspace: Workspace) {
@@ -342,15 +458,24 @@ class AppStore(
     suspend fun select(workspace: Workspace?) {
         if (workspace?.id == selected?.id) return
         val hub = client
-        selected = workspace
-        // Never leave the previous board's tickets under the new board's name.
-        val load = clearBoard()
+        val load = show(workspace)
+        if (workspace?.isOnThisDevice == true) return
         if (workspace != null) preferredBoard = workspace.id
         withContext(io) { connections.updateWorkspace(workspace?.id) }
         if (hub != null && workspace != null) showSavedBoard(hub, workspace, load)
     }
 
+    private fun show(workspace: Workspace?): Int {
+        selected = workspace
+        // Never leave the previous board's tickets under the new board's name.
+        val load = clearBoard()
+        settings[LAST_BOARD] = workspace?.takeIf { it.isOnThisDevice }?.id
+        showLocalBoard()
+        return load
+    }
+
     suspend fun loadTickets() {
+        if (showLocalBoard()) return
         val hub = client ?: return
         val board = selected ?: return
         val load = ++newestLoad
@@ -367,6 +492,7 @@ class AppStore(
             isRefused = false
             needsReload = false
             error = null
+            hubProblem = null
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (load < shownLoad || hub !== client || board.id != selected?.id) return
@@ -417,7 +543,13 @@ class AppStore(
     private fun report(e: Exception) {
         if (e.isUnreachable) hubAnswers = false
         isRefused = e is HubException.BadStatus && e.code == 401 && !e.isBoardSignedOut
-        error = e.userMessage
+        reportHub(e)
+    }
+
+    /** The hub's troubles are nothing to a board on this device. */
+    private fun reportHub(e: Exception) {
+        hubProblem = e.userMessage
+        if (localBoard == null) error = hubProblem
     }
 
     /**
@@ -425,7 +557,7 @@ class AppStore(
      * ask for that itself. Loading it is also what notices when the hub is back.
      */
     private suspend fun reportAside(e: Exception) {
-        if (selected == null) report(e) else if (e.isUnreachable) loadTickets()
+        if (selected == null || localBoard != null) report(e) else if (e.isUnreachable) loadTickets()
     }
 
     /**
@@ -455,6 +587,7 @@ class AppStore(
      */
     suspend fun search(text: String): List<Ticket> {
         val query = text.trim()
+        localBoard?.let { board -> return withContext(io) { board.state.search(query).take(50) } }
         val hub = client
         if (query.isEmpty() || hub == null) return emptyList()
         if (!isOnline || savedCopyDate != null) {
@@ -467,6 +600,7 @@ class AppStore(
     }
 
     suspend fun createTicket(create: CreateTicket): Ticket {
+        localBoard?.let { return edit(it) { createTicket(create) } }
         val (hub, board) = writable()
         val ticket: Ticket = asking(hub, board) { hub.send("POST", "api/tickets", board.id, create) }
         if (board.id == selected?.id && tickets.none { it.id == ticket.id }) tickets = tickets + ticket
@@ -474,6 +608,7 @@ class AppStore(
     }
 
     suspend fun updateTicket(id: String, update: TicketUpdate) {
+        localBoard?.let { return edit(it) { updateTicket(id, update) } }
         val (hub, board) = writable()
         val ticket: Ticket = asking(hub, board) { hub.send("PATCH", "api/tickets/$id", board.id, update) }
         if (board.id == selected?.id) tickets = tickets.map { if (it.id == id) ticket else it }
@@ -486,6 +621,7 @@ class AppStore(
     }
 
     suspend fun deleteTicket(id: String) {
+        localBoard?.let { return edit(it) { deleteTicket(id) } }
         val (hub, board) = writable()
         asking(hub, board) { hub.delete("api/tickets/$id", board.id) }
         if (board.id == selected?.id) tickets = tickets.filter { it.id != id }
@@ -501,6 +637,7 @@ class AppStore(
     }
 
     suspend fun loadHistory(): HistoryResponse {
+        localBoard?.let { return HistoryResponse(it.state.history.take(200)) }
         val hub = client ?: throw HubException.Offline()
         val board = selected
         return asking(hub, board) { hub.get("api/history", board?.id) }
@@ -512,6 +649,8 @@ class AppStore(
      * what it has when a request fails. Returns false if some are still missing.
      */
     suspend fun loadRelations(): Boolean {
+        // They came with the tickets.
+        if (localBoard != null) return true
         val hub = client ?: return true
         val board = selected ?: return true
         val isLimited = isOnlineBoard(board)
@@ -572,5 +711,8 @@ class AppStore(
 
     suspend fun forgetPairing(hub: HubInfo) = withContext(io) { identities.delete(hub.id) }
 
-    private companion object { const val REFRESH_MILLIS = 60_000L }
+    private companion object {
+        const val REFRESH_MILLIS = 60_000L
+        const val LAST_BOARD = "lastBoardOnThisDevice"
+    }
 }

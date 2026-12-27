@@ -150,6 +150,7 @@ private fun TicketFacts(store: AppStore, ticket: Ticket, onDelete: () -> Unit) {
         Text(ticket.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
     }
     Section("Details") {
+        ticket.formerId?.let { Fact("Was", it) }
         Fact("Type", ticket.type.label)
         Fact("Status", store.statusLabel(ticket.status))
         Fact("Priority", ticket.priority.label)

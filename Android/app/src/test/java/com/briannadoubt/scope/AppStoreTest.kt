@@ -1,6 +1,8 @@
 package com.briannadoubt.scope
 
 import androidx.compose.runtime.snapshots.Snapshot
+import com.briannadoubt.scope.local.BoardException
+import com.briannadoubt.scope.model.CreateTicket
 import com.briannadoubt.scope.model.TicketUpdate
 import com.briannadoubt.scope.net.HubEvent
 import com.briannadoubt.scope.net.HubException
@@ -42,6 +44,7 @@ import java.util.concurrent.TimeUnit
 
 class AppStoreTest {
     @get:Rule val folder = TemporaryFolder()
+    @get:Rule val boards = TemporaryFolder()
     private val server = MockWebServer()
     private val values = MemoryValues()
     private val secrets = MemorySecrets()
@@ -90,7 +93,7 @@ class AppStoreTest {
         server.close()
     }
 
-    private fun newStore() = AppStore(ConnectionStore(values, secrets), BoardCache(folder.root), identities, background, Dispatchers.Unconfined, retryMillis = 20)
+    private fun newStore() = AppStore(ConnectionStore(values, secrets), BoardCache(folder.root), identities, boardsIn(boards.root), values, background, Dispatchers.Unconfined, retryMillis = 20)
 
     private fun connection(workspace: String? = null) = SavedConnection(server.url("/").toString(), "sk_secret", workspace)
 
@@ -364,6 +367,103 @@ class AppStoreTest {
             assertTrue(store.error!!, "certificate" in store.error!!)
             assertEquals("the key was never sent", emptyList<String>(), requests)
         }
+    }
+
+    @Test
+    fun boardsWorkWithoutAHub() = runBlocking {
+        val store = relaunch()
+        assertTrue(store.isReady && store.allBoards.isEmpty())
+        store.select(store.startBoard("Trip", "TRIP"))
+        assertTrue(store.canEdit)
+        val made = store.createTicket(CreateTicket("Book a train", status = "todo"))
+        store.createTicket(CreateTicket("Pack"))
+        store.updateTicket(made.id, TicketUpdate(title = "Book the night train"))
+        store.moveTicket(made.id, "done")
+        assertEquals(listOf(made.id), store.search("night").map { it.id })
+        store.deleteTicket("TRIP-2")
+        assertEquals(listOf("Book the night train" to "done"), store.tickets.map { it.title to it.status })
+        assertEquals(listOf("status", "title"), store.loadHistory().entries.map { it.field })
+        assertThrows(BoardException.NoTitle::class.java) { runBlocking { store.createTicket(CreateTicket(" ")) } }
+        assertNull(store.error)
+        store.hasNetwork = false
+        assertTrue(store.canEdit)
+
+        val again = relaunch()
+        assertEquals("Trip", again.selected?.displayName)
+        assertEquals(store.tickets, again.tickets)
+        assertEquals(emptyList<String>(), requests)
+    }
+
+    @Test
+    fun boardsHereStayWhenAHubIsConnectedLostAndDisconnected() = runBlocking {
+        val store = newStore()
+        store.select(store.startBoard("Trip", "TRIP"))
+        store.createTicket(CreateTicket("Pack"))
+        offline = true
+        assertThrows(java.io.IOException::class.java) { runBlocking { store.connect(connection()) } }
+        assertEquals("Trip", store.selected?.name)
+        offline = false
+        store.connect(connection())
+        assertEquals("connecting shows the hub's boards", "Garden", store.selected?.name)
+        assertEquals(listOf("Trip", "Garden", "Shed"), store.allBoards.map { it.displayName })
+        assertFalse(store.isOnlineBoard(store.boardsOnThisDevice.single()))
+
+        store.select(store.boardsOnThisDevice.single())
+        offline = true
+        val later = relaunch()
+        later.loadWorkspaces()
+        assertEquals("Trip", later.selected?.name)
+        assertEquals(listOf("Pack"), later.tickets.map { it.title })
+        assertTrue(later.canEdit)
+        assertFalse(later.isOnline)
+        assertNull("the hub's troubles are nothing to this board", later.error)
+        assertNotNull(later.hubProblem)
+        requests.clear()
+        later.updateTicket("TRIP-1", TicketUpdate(status = "done"))
+        assertEquals(emptyList<String>(), requests)
+
+        later.disconnect()
+        assertEquals("Trip", later.selected?.name)
+        assertEquals("done", later.tickets.single().status)
+        assertEquals("done", relaunch().tickets.single().status)
+    }
+
+    @Test
+    fun theHubsBoardOpenLastIsOpenedAgainNextToBoardsHere() = runBlocking {
+        val store = signIn("t2")
+        store.select(store.startBoard("Trip", "TRIP"))
+        store.select(store.workspaces[1])
+        assertEquals("Shed", relaunch().selected?.displayName)
+        store.disconnect()
+        assertEquals("Trip", store.selected?.displayName)
+    }
+
+    @Test
+    fun deletingTheLastBoardGoesBackToTheStart() = runBlocking {
+        val store = newStore()
+        store.select(store.startBoard("One", "ONE"))
+        store.select(store.startBoard("Two", "TWO"))
+        store.renameBoard("Second")
+        assertEquals("Second", store.selected?.displayName)
+        assertEquals(listOf("One", "Second"), store.boardsOnThisDevice.map { it.displayName })
+        store.deleteBoard()
+        assertEquals("One", store.selected?.displayName)
+        store.deleteBoard()
+        assertTrue(store.selected == null && store.tickets.isEmpty() && store.allBoards.isEmpty())
+        assertTrue(relaunch().allBoards.isEmpty())
+        assertTrue(boards.root.walk().none { it.isFile })
+    }
+
+    @Test
+    fun aBoardFromANewerVersionSaysSoAndIsLeftAlone() = runBlocking<Unit> {
+        val store = newStore()
+        val board = store.startBoard("Trip", "TRIP")
+        val file = boardFolder(boards.root, board.id).changes
+        file.appendText("""{"v":4,"id":"01KDFX00000000000000000009"}""" + "\n")
+        val again = relaunch()
+        assertFalse(again.canEdit)
+        assertTrue(again.error!!, "Update the app" in again.error!!)
+        assertThrows(BoardException.NewerVersion::class.java) { runBlocking { again.createTicket(CreateTicket("New")) } }
     }
 
     @Test

@@ -3,6 +3,7 @@
 package com.briannadoubt.scope.ui.connect
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Lock
@@ -23,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,8 +71,9 @@ import com.briannadoubt.scope.ui.Tag
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+/** Finds a hub and connects to it. */
 @Composable
-fun ConnectScreen(store: AppStore, pairing: Pairing) {
+fun ConnectScreen(store: AppStore, pairing: Pairing, onClose: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val hubs by remember { discoverHubs(context) }.collectAsStateWithLifecycle(emptyList())
     // The address to start with, or null while the form is closed.
@@ -79,8 +82,10 @@ fun ConnectScreen(store: AppStore, pairing: Pairing) {
     var chosen by rememberSaveable(stateSaver = hubSaver) { mutableStateOf<HubInfo?>(null) }
     val connecting = store.task("connect")
     // A saved connection that couldn't be opened says why here.
-    var problem by remember { mutableStateOf(store.error) }
+    var problem by remember { mutableStateOf(store.hubProblem) }
 
+    BackHandler(onBack = onClose)
+    LaunchedEffect(store.client) { if (store.client != null) onClose() }
     LaunchedEffect(connecting.failure) {
         val failure = connecting.failure ?: return@LaunchedEffect
         val hub = chosen ?: return@LaunchedEffect
@@ -107,7 +112,9 @@ fun ConnectScreen(store: AppStore, pairing: Pairing) {
     }
 
     Scaffold(topBar = {
-        TopAppBar({ Text("Find a hub") }, actions = {
+        TopAppBar({ Text("Find a hub") }, navigationIcon = {
+            IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+        }, actions = {
             if (hubs.isNotEmpty()) TextButton({ address = "" }) { Text("Connect to remote") }
         })
     }) { padding ->

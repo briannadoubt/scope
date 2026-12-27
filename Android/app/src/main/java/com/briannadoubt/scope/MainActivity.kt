@@ -12,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
+import com.briannadoubt.scope.local.LocalBoards
 import com.briannadoubt.scope.net.KeystoreIdentityStore
 import com.briannadoubt.scope.net.Pairing
 import com.briannadoubt.scope.net.networkAvailable
@@ -36,6 +37,8 @@ class ScopeViewModel(application: Application) : AndroidViewModel(application) {
         connections = ConnectionStore(values("connection"), KeystoreSecretStore(values("secrets"))),
         cache = BoardCache(context.noBackupFilesDir.resolve("boards")),
         identities = identities,
+        localBoards = LocalBoards(context.filesDir.resolve("boards"), locked = context.noBackupFilesDir.resolve("locked")),
+        settings = preferences,
         background = viewModelScope,
     )
 
