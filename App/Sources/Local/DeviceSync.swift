@@ -162,7 +162,8 @@ final class DeviceSync {
 
     private func listMembers() {
         guard let group else { members = []; return }
-        members = group.locked.members.map {
+        // After being removed, the others are no longer this device's to change.
+        members = group.locked.members.filter { status != .removed || $0 == group.device.id }.map {
             Member(id: $0, name: $0 == group.device.id ? Device.name : group.locked.names[$0] ?? "New device", isThisDevice: $0 == group.device.id)
         }.sorted { ($0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.isThisDevice ? 0 : 1, $1.name, $1.id) }
     }
@@ -187,7 +188,7 @@ final class DeviceSync {
         wake()
     }
 
-    func mailboxAddress(of board: String) -> URL? { boards[board]?.store.mailbox.address }
+    func mailboxAddress(of board: String) -> URL? { isOn ? boards[board]?.store.mailbox.address : nil }
 
     /// Uses another mailbox for a board from now on. Every device still has the whole
     /// board, so the new one is filled again.
@@ -298,7 +299,9 @@ final class DeviceSync {
 
     private func show(_ error: Error) {
         switch error {
-        case MailboxError.removed: status = .removed
+        case MailboxError.removed:
+            status = .removed
+            listMembers()
         case _ where Self.isOffline(error): status = .offline
         default: status = .problem(error.localizedDescription)
         }
@@ -343,7 +346,13 @@ final class DeviceSync {
         }
         guard let sync = boards[id] else { return }
         if sync.store.mailbox != ways[0].mailbox { try sync.store.startMailboxOver(at: ways[0].mailbox) }
-        guard sync.locked.canSend else { return }
+    }
+
+    /// Lets every device of the group into a board, and nobody who was removed. Only right
+    /// after fetching: removing a device says how many of its packets count, so one that
+    /// isn't here yet would be lost, and with it whoever that packet let in.
+    private func matchDevices(_ sync: BoardSync) throws {
+        guard let group, sync.locked.canSend, let ways = group.shares[sync.board.id], ways[0].welcome.board == sync.locked.id else { return }
         for member in group.locked.members where !ways.contains(where: { $0.to == member }) {
             guard let card = group.locked.card(of: member), !sync.locked.removed.contains(member) else { continue }
             try group.share(sync, with: member, try sync.add(card))
@@ -368,7 +377,10 @@ final class DeviceSync {
         try await exchange(sync.store, take: {
             try sync.receive($0)
             self.keeper?.boardsChanged()
-        }, prepare: { try sync.packetsToSend() })
+        }, prepare: {
+            try self.matchDevices(sync)
+            try sync.packetsToSend()
+        })
     }
 
     private func exchange(
@@ -436,11 +448,17 @@ final class DeviceSync {
             tasks.addTask { await self.untilWoken() }
             for (mailbox, known) in waits {
                 tasks.addTask {
-                    while !Task.isCancelled, let page = try? await mailbox.packets(after: known.next, wait: true) {
-                        if !page.packets.isEmpty || page.made != known.made { return }
-                        // A mailbox with too many waiting answers at once.
-                        try? await Task.sleep(for: .seconds(2))
-                    }
+                    do {
+                        while !Task.isCancelled {
+                            let page = try await mailbox.packets(after: known.next, wait: true)
+                            if !page.packets.isEmpty || page.made != known.made { return }
+                            // A mailbox with too many waiting answers at once.
+                            try await Task.sleep(for: .seconds(2))
+                        }
+                    } catch MailboxError.removed, MailboxError.deleted, MailboxError.noMailbox {
+                        // That is news too.
+                        return
+                    } catch {}
                     try? await Task.sleep(for: .seconds(seconds))
                 }
             }

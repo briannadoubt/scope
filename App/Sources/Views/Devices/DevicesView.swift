@@ -14,7 +14,7 @@ struct DevicesSection: View {
 
     var body: some View {
         Section {
-            if sync.isOn { SyncStatusRow(status: sync.status) }
+            if sync.status != .off { SyncStatusRow(status: sync.status) }
             ForEach(sync.members) { member in
                 MemberRow(member: member) { request = member.isThisDevice ? .rename : .remove(member) }
             }
