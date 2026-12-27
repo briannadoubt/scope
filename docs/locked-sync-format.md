@@ -52,6 +52,7 @@ The body is a line of JSON, then one line per change, exactly as the change log 
 | `start` | `{sign, seal, random}`: first packet of the board, from the device that started it |
 | `add` | `[{sign, seal}]`: devices added |
 | `remove` | `[{device, last}]`: devices removed, and the last packet of theirs that counts |
+| `make` | `[key]`: ids of keys this device just made |
 | `keys` | `[{key, to, sealed}]`: keys handed to devices |
 
 `sealed` is HPKE (RFC 9180, base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256,
@@ -64,6 +65,22 @@ kept until the app is updated.
 
 Changes of kind `agent.heartbeat` are never put in packets.
 
+### Reading it
+
+JSON readers disagree about repeated fields, huge numbers and broken text, so one packet
+could show two devices different boards. Every version therefore reads it by these rules,
+and refuses a packet that breaks them:
+
+- The whole body is valid UTF-8, with no byte-order mark.
+- The first line is one JSON object with nothing around it and no spaces between its parts.
+- Its numbers are whole, from 0 to 2147483647, with no sign, fraction, exponent or leading zero.
+- No object has the same field twice, text has no half pairs (`\ud83d` alone), and
+  objects and lists are at most 64 deep.
+
+A line after it is a change if it is a JSON object with an `id` of 1 to 64 letters,
+digits, `_` or `-`. There, spaces, tabs, any number and half pairs are fine, but repeated
+fields and deeper nesting aren't. Other lines are ignored.
+
 ## Adding a device
 
 The adding device makes a packet with `add` and every key except the first. It gives
@@ -75,7 +92,7 @@ How the welcome and the public keys travel is the QR code's job (SCP-380).
 Every device works this out from the packets it holds, never from the order they came
 in, so all members agree once they hold the same packets.
 
-1. A packet that doesn't open, or whose signature is wrong, is **refused**. One locked
+1. A packet that doesn't open, can't be read, or whose signature is wrong, is **refused**. One locked
    with a key that hasn't arrived, or from a device nobody has added yet, **waits**.
 2. A device is **known** if a known device added it. The starting device is known.
 3. A removal by a known device always counts, and can't be undone. If two devices
@@ -85,6 +102,8 @@ in, so all members agree once they hold the same packets.
 5. A device's packets are used up to the first missing number, `last`, or conflict,
    whichever comes first. They are used only if the packet that added the device is used too.
 6. A **member** is a device whose adding packet is used and that hasn't been removed.
+7. If used packets hold two versions of one change, the one whose SHA-256 is lowest is
+   kept, also in each device's own change log.
 
 News about devices and keys is locked with the first key, which every device has had,
 so nobody can be left unable to read it. It holds only ids and sealed keys, so a removed
@@ -92,17 +111,21 @@ device that still gets packets sees that devices changed, but no names or ticket
 
 ## Sending
 
-A device sends only while it is a member and isn't conflicting:
+A device sends only while it is a member, isn't conflicting and has all its own packets:
 
-1. If a member is missing a key this device has, it hands that key over.
-2. Changes are locked with a key held only by members. If there is none, as after two
-   removals at once, the device makes one and hands it out first. If there are several,
-   the lowest id is used.
-3. It sends **every change on its board that isn't in a used packet**. This covers new
+1. If this device has a key that no *member* has given to some other member, it hands it
+   over. A removed device may have handed over something that doesn't open.
+2. Changes are locked with a key that only members can have: a member made it (`make`, or
+   the first key), and no member gave it to a device that is out by now. What removed
+   devices say about keys is never relied on, or they could get changes locked with a key
+   they know. If there is no such key, as after two removals at once, the device makes one
+   and hands it out first. If there are several, the lowest id is used.
+3. It sends **every change on its board that isn't in a used packet**, letter for letter. This covers new
    edits, a first upload, and changes that came from a device removed since: whoever
    already had them sends them again, so they don't disappear from some devices only.
 
-A packet is saved before it is sent, so a number is never used twice. A device restored
+Packets are saved in order before they are sent, and after a failed save the same ones
+are saved again, so a number is never used twice. A device restored
 from a backup gets new keys and has to be added again, for the same reason.
 
 ## Not covered

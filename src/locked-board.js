@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from '@hpke/core';
 
+import { readChange, readHeader } from './locked-json.js';
+
 /**
  * Locks a board's changes so only its own devices can open them, and works out
  * which packets from which devices count. `docs/locked-sync-format.md` is the format.
@@ -30,7 +32,7 @@ const base64 = (text) => Buffer.from(text, 'base64');
 const isBase64 = (value, length) => typeof value === 'string' && base64(value).length === length
   && base64(value).toString('base64') === value;
 const isHex = (value, bytes) => typeof value === 'string' && value.length === bytes * 2 && /^[0-9a-f]+$/.test(value);
-const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const isCount = (value) => typeof value === 'number';
 const listOf = (value) => (Array.isArray(value) ? value : []).filter((item) => item && typeof item === 'object');
 
 // Devices ------------------------------------------------------------------
@@ -117,7 +119,8 @@ function lockWith(key, board, header) {
 const signedBytes = (board, header, body) =>
   Buffer.concat([label('scope signature v1'), hex(board), header, body]);
 
-function lock(body, { key, board, device }) {
+/** Exported for the shared examples, which need packets no version would make. */
+export function lock(body, { key, board, device }) {
   const header = Buffer.concat([Buffer.from([VERSION]), hex(keyId(key)), crypto.randomBytes(32)]);
   const signature = crypto.sign('sha256', signedBytes(board, header, body), {
     key: device.signingKey, dsaEncoding: 'ieee-p1363',
@@ -141,14 +144,27 @@ function unlock(packet, key, board) {
   const length = inside.readUInt32BE(64);
   if (68 + length > inside.length) throw new Error('body too long');
   const body = inside.subarray(68, 68 + length);
-  const [first, ...lines] = body.toString('utf8').split('\n');
-  const about = JSON.parse(first);
-  if (!isHex(about.device, 16) || !isCount(about.number) || about.number < 1) throw new Error('no author');
+  const [first, ...lines] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body).split('\n');
+  const about = readHeader(first);
+  if (!isHex(about?.device, 16) || !isCount(about.number) || about.number < 1) throw new Error('no author');
   const signed = signedBytes(board, header, body);
   return {
-    about, lines, ids: lines.map(idOf), signed, signature: inside.subarray(0, 64), fingerprint: sha256(signed).toString('hex'),
+    about, changes: lines.map(changeIn).filter(Boolean), signed, signature: inside.subarray(0, 64), fingerprint: sha256(signed).toString('hex'),
   };
 }
+
+/** A change as it was written, or null. `hash` tells two versions of one change apart. */
+function changeIn(line) {
+  const change = readChange(line);
+  return change && { ...change, line, hash: sha256(Buffer.from(line)).toString('hex') };
+}
+
+/**
+ * Every device has to keep the same one if a change ever has two versions. A log that
+ * merges `changes` uses this too.
+ */
+export const versionToKeep = (one, other) =>
+  (sha256(Buffer.from(one)).compare(sha256(Buffer.from(other))) <= 0 ? one : other);
 
 // Boards -------------------------------------------------------------------
 
@@ -185,6 +201,8 @@ export class LockedBoard {
     return board;
   }
 
+  hasKeyFor(packet) { return this.#keys.has(packet.subarray(1, 17).toString('hex')); }
+
   get packets() { return [...this.#packets.values()].map((packet) => packet.bytes); }
 
   /** Takes in packets in any order. Returns how many were refused as altered or forged. */
@@ -206,6 +224,7 @@ export class LockedBoard {
 
   async #workOut() {
     const known = new Map();
+    let starter = null;
     const learn = (card, by) => {
       const read = readCard(card);
       if (!read) return false;
@@ -239,6 +258,7 @@ export class LockedBoard {
         }
         read.add(hash);
         changed = true;
+        if (about.start && about.number === 1 && this.#startsThisBoard(about)) starter = about.device;
         for (const card of listOf(about.add)) learn(card, { device: about.device, number: about.number });
         for (const { key, to, sealed } of listOf(about.keys)) {
           if (to !== this.device.id || this.#keys.has(key)) continue;
@@ -257,14 +277,15 @@ export class LockedBoard {
     }
     const chains = new Map([...known.keys()].map((id) => [id, chain(genuine.filter((c) => c.about.device === id))]));
     const usable = (id) => Math.min(chains.get(id).length, last.get(id) ?? Infinity);
-    const starter = genuine.find(({ about }) => about.start && this.#startsThisBoard(about))?.about.device;
-    const wasAdded = (id, below = new Set()) => id === starter || (!below.has(id) && known.get(id).addedBy
-      .some((by) => by.number <= usable(by.device) && wasAdded(by.device, new Set([...below, id]))));
 
-    const used = new Map();
-    for (const id of [...known.keys()].sort()) {
-      if (wasAdded(id)) used.set(id, chains.get(id).packets.slice(0, usable(id)));
+    const added = new Set(starter && [starter]);
+    for (const by of added) {
+      for (const [id, { addedBy }] of known) {
+        if (addedBy.some(({ device, number }) => device === by && number <= usable(by))) added.add(id);
+      }
     }
+    const used = new Map([...added].sort().map((id) => [id, chains.get(id).packets.slice(0, usable(id))]));
+    this.#genuine = genuine;
     this.#chains = chains;
     this.#known = known;
     this.#used = used;
@@ -272,15 +293,18 @@ export class LockedBoard {
     this.members = [...used.keys()].filter((id) => !last.has(id));
     this.conflicting = [...known.keys()].filter((id) => chains.get(id).conflict).sort();
     this.names = {};
-    this.changes = new Map();
+    this.#sent = new Set();
+    const kept = new Map();
     for (const [id, packets] of used) {
-      for (const { about, lines, ids } of packets) {
+      for (const { about, changes } of packets) {
         if (typeof about.name === 'string') this.names[id] = about.name;
-        lines.forEach((line, index) => {
-          if (ids[index] && !this.changes.has(ids[index])) this.changes.set(ids[index], line);
-        });
+        for (const change of changes) {
+          this.#sent.add(change.hash);
+          if (!(kept.get(change.id)?.hash <= change.hash)) kept.set(change.id, change);
+        }
       }
     }
+    this.changes = new Map([...kept].map(([id, { line }]) => [id, line]));
     this.missing = this.#missing();
     this.needsUpdate = [...this.#packets.values()].some((packet) => packet.newer);
   }
@@ -288,6 +312,8 @@ export class LockedBoard {
   #known = new Map();
   #chains = new Map();
   #used = new Map();
+  #genuine = [];
+  #sent = new Set();
 
   #refuse(hash) {
     this.#packets.delete(hash);
@@ -304,8 +330,8 @@ export class LockedBoard {
   /** Members with packets that exist but haven't arrived: `{ id: how many are here }`. */
   #missing() {
     const mentioned = new Map();
-    for (const packets of this.#used.values()) {
-      for (const { about } of packets) {
+    for (const member of this.members) {
+      for (const { about } of this.#used.get(member)) {
         for (const [id, number] of Object.entries(about.seen ?? {})) {
           if (isCount(number)) mentioned.set(id, Math.max(number, mentioned.get(id) ?? 0));
         }
@@ -319,7 +345,13 @@ export class LockedBoard {
 
   // Sending ----------------------------------------------------------------
 
-  get canSend() { return this.members.includes(this.device.id) && !this.conflicting.includes(this.device.id); }
+  /** Not while some of its own packets are missing here, since it could use a number twice. */
+  get canSend() {
+    const { id } = this.device;
+    if (!this.members.includes(id)) return false;
+    const { conflict, newest, length } = this.#chains.get(id);
+    return !conflict && newest <= length;
+  }
 
   /**
    * Locks every change in `lines` that the other devices can't have yet.
@@ -327,80 +359,92 @@ export class LockedBoard {
    */
   async send(lines, { name } = {}) {
     if (!this.canSend) return [];
-    const waiting = [];
-    for (const line of lines) {
-      const id = idOf(line);
-      if (id && !this.changes.has(id) && !STAYS_HERE.has(JSON.parse(line).kind)) waiting.push(line);
-    }
+    const unsent = [...lines].map(changeIn).filter((change) =>
+      change && !this.#sent.has(change.hash) && !STAYS_HERE.has(change.kind)).map(({ line }) => line);
     const made = [];
-    const holders = this.#holders();
-    let key = waiting.length ? this.#cleanKey(holders) : null;
-    const handOver = this.#gaps(holders);
-    if (waiting.length && !key) {
+    let key = unsent.length ? this.#cleanKey() : null;
+    const handOver = this.#gaps();
+    const news = {};
+    if (unsent.length && !key) {
       key = this.#makeKey();
+      news.make = [key];
       handOver.push(...this.members.map((to) => [key, to]));
     }
-    if (handOver.length) made.push(await this.#add({ keys: await this.#seal(handOver) }));
-    for (let start = 0; start < waiting.length;) {
+    if (handOver.length) made.push(await this.#add({ ...news, keys: await this.#seal(handOver) }));
+    for (let start = 0; start < unsent.length;) {
       let end = start;
-      for (let size = 0; end < waiting.length && (end === start || size < PACKET_BYTES); end += 1) {
-        size += Buffer.byteLength(waiting[end]) + 1;
+      for (let size = 0; end < unsent.length && (end === start || size < PACKET_BYTES); end += 1) {
+        size += Buffer.byteLength(unsent[end]) + 1;
       }
-      made.push(await this.#add({ name }, { lines: waiting.slice(start, end), key }));
+      made.push(await this.#add({ name }, { lines: unsent.slice(start, end), key }));
       start = end;
     }
     return made;
   }
 
-  /** Lets another device in. Returns its welcome and the packet that tells the others. */
+  /**
+   * Lets another device in. Returns its welcome and the packet that tells the others.
+   * For a member it only makes a new welcome, in case the first one got lost.
+   */
   async add(card) {
     const device = readCard(card);
     if (!device) throw new Error('That isn’t a device.');
     this.#mustBeMember();
+    const welcome = await welcomeTo(device, this.id, this.#keys.get(this.firstKey));
+    if (this.members.includes(device.id)) return { packet: null, welcome };
     if (this.#known.has(device.id)) throw new Error('That device was already added once.');
     const keys = [...this.#keys.keys()].filter((key) => key !== this.firstKey).map((key) => [key, device]);
     const packet = await this.#add({ add: [{ sign: device.sign, seal: device.seal }], keys: await this.#seal(keys) });
-    return { packet, welcome: await welcomeTo(device, this.id, this.#keys.get(this.firstKey)) };
+    return { packet, welcome };
   }
 
-  /** Shuts a device out and gives the others a new key. */
+  /** Shuts a device out and gives the others a new key. Null if it already is. */
   async remove(id) {
     this.#mustBeMember();
+    if (this.removed.includes(id)) return null;
     if (!this.members.includes(id)) throw new Error('That device isn’t on this board.');
     const own = id === this.device.id;
     const last = this.#used.get(id).length + (own ? 1 : 0);
     const key = own ? null : this.#makeKey();
     const keys = own ? [] : this.members.filter((member) => member !== id).map((to) => [key, to]);
-    return this.#add({ remove: [{ device: id, last }], keys: await this.#seal(keys) });
+    return this.#add({ remove: [{ device: id, last }], ...(key && { make: [key] }), keys: await this.#seal(keys) });
   }
 
   #mustBeMember() {
     if (!this.canSend) throw new Error('This device isn’t on this board anymore.');
   }
 
-  /** Who has each key, going by the packets that count. */
-  #holders() {
-    const holders = new Map([[this.firstKey, new Set(this.#known.keys())]]);
-    for (const [author, packets] of this.#used) {
-      for (const { about } of packets) {
-        for (const { key, to } of listOf(about.keys)) {
-          if (!holders.has(key)) holders.set(key, new Set());
-          holders.get(key).add(author).add(to);
-        }
+  /** Who each key was given to, by these packets. A device that gives a key also has it. */
+  #given(packets) {
+    const given = new Map([[this.firstKey, new Set(this.#known.keys())]]);
+    for (const { about } of packets) {
+      for (const { key, to } of listOf(about.keys)) {
+        if (!given.has(key)) given.set(key, new Set());
+        given.get(key).add(about.device).add(to);
       }
     }
-    return holders;
+    return given;
   }
 
-  #cleanKey(holders) {
+  /**
+   * A key only members can have: one of them made it, and none of them gave it to anyone
+   * who is out by now. What a removed device says about keys is never relied on, or it
+   * could have changes locked with a key it knows.
+   */
+  #cleanKey() {
     const members = new Set(this.members);
-    return [...holders].filter(([key, who]) => this.#keys.has(key) && [...who].every((id) => members.has(id)))
+    const made = new Set([this.firstKey, ...this.members.flatMap((id) => this.#used.get(id))
+      .flatMap(({ about }) => (Array.isArray(about.make) ? about.make : []))]);
+    const given = this.#given(this.#genuine.filter(({ about }) => members.has(about.device)));
+    return [...given].filter(([key, who]) => made.has(key) && this.#keys.has(key) && [...who].every((id) => members.has(id)))
       .map(([key]) => key).sort()[0];
   }
 
-  #gaps(holders) {
+  /** Keys that some member hasn't been given by another member. */
+  #gaps() {
+    const given = this.#given(this.members.flatMap((id) => this.#used.get(id)));
     return [...this.#keys.keys()].sort().flatMap((key) =>
-      this.members.filter((id) => !holders.get(key)?.has(id)).map((to) => [key, to]));
+      this.members.filter((id) => !given.get(key)?.has(id)).map((to) => [key, to]));
   }
 
   #makeKey() {
@@ -426,6 +470,7 @@ export class LockedBoard {
         .map(([id, list]) => [id, list.length])),
       ...news,
     };
+    if (about.name) about.name = about.name.toWellFormed();
     const body = Buffer.from([JSON.stringify(about), ...lines].join('\n'));
     const packet = lock(body, { key: this.#keys.get(key), board: this.id, device: this.device });
     await this.receive([packet]);
@@ -453,19 +498,9 @@ function chain(contents) {
   return { packets, length: packets.length, conflict, newest: Math.max(0, ...byNumber.keys()) };
 }
 
-/** The id of a change, or null for a line that isn't one. */
-function idOf(line) {
-  try {
-    const { id } = JSON.parse(line);
-    return typeof id === 'string' && id ? id : null;
-  } catch {
-    return null;
-  }
-}
-
 // Handing over keys --------------------------------------------------------
 
-const keyInfo = (board, device) => Buffer.concat([label('scope key v1'), hex(board), hex(device)]);
+export const keyInfo = (board, device) => Buffer.concat([label('scope key v1'), hex(board), hex(device)]);
 
 async function sealKey(device, board, key) {
   const recipientPublicKey = await suite.kem.deserializePublicKey(bytes(base64(device.seal)));

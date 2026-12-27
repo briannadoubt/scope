@@ -31,7 +31,7 @@ struct LockedBoardTests {
     }
 
     @Test func theSharedPacketsAreHere() throws {
-        #expect(try Self.examples().count >= 2)
+        #expect(try Self.examples().count >= 3)
     }
 
     @Test(arguments: try examples())
@@ -59,7 +59,7 @@ struct LockedBoardTests {
     @Test func anAlteredPacketIsRefused() throws {
         var ana = try LockedBoard.start(on: DeviceKeys())
         let ben = DeviceKeys()
-        let welcome = try ana.add(ben.card).welcome
+        let welcome = try ana.add(ben.card)
         let before = ana.packets
         let packet = try #require(try ana.send([Data(#"{"id":"a","kind":"x"}"#.utf8)], name: "Ana").first)
         var board = try LockedBoard(device: ben, welcome: welcome, packets: before)
@@ -78,7 +78,7 @@ struct LockedBoardTests {
     @Test func aDeviceThatUsesOneNumberTwiceIsStopped() throws {
         var ana = try LockedBoard.start(on: DeviceKeys())
         let ben = DeviceKeys()
-        var one = try LockedBoard(device: ben, welcome: try ana.add(ben.card).welcome, packets: ana.packets)
+        var one = try LockedBoard(device: ben, welcome: try ana.add(ben.card), packets: ana.packets)
         var two = one
         ana.receive(try one.send([Data(#"{"id":"one"}"#.utf8)], name: "Ben"))
         ana.receive(try two.send([Data(#"{"id":"two"}"#.utf8)], name: "Ben"))
@@ -239,6 +239,76 @@ struct BoardSyncTests {
         #expect(try ben.board.lines().contains(newer))
         try cat.receive(ben.locked.packets)
         #expect(try cat.board.lines().contains(newer))
+    }
+
+    /// A packet may have reached the disk before the error, so making another with its
+    /// number would look like two devices with the same keys.
+    @Test func afterAFailedSaveTheSamePacketsAreUsed() throws {
+        let ana = try start(), ben = try join("Ben", by: ana)
+        try meet(ana, ben)
+        let locked = folder("Ben").appending(path: "locked")
+        func canWrite(_ yes: Bool) throws {
+            try FileManager.default.setAttributes([.posixPermissions: yes ? 0o755 : 0o555], ofItemAtPath: locked.path)
+        }
+        _ = try ben.board.createTicket(ticket("One"))
+        try canWrite(false)
+        #expect(throws: (any Error).self) { try ben.packetsToSend() }
+        let packets = Set(ben.locked.packets)
+        #expect(throws: (any Error).self) { try ben.packetsToSend() }
+        #expect(Set(ben.locked.packets) == packets)
+        try canWrite(true)
+        _ = try ben.board.createTicket(ticket("Two"))
+        _ = try ben.packetsToSend()
+        #expect(packets.isSubset(of: ben.locked.packets))
+        let again = try #require(try reopen("Ben"))
+        #expect(again.locked.canSend && Set(again.locked.packets) == Set(ben.locked.packets))
+        try meet(ana, again)
+        #expect(Set(ana.board.state.tickets.map(\.title)) == ["One", "Two"])
+    }
+
+    @Test func aFileThatCantBeReadIsNeverWrittenOver() throws {
+        let ana = try start()
+        _ = try ana.board.createTicket(ticket("Not sent yet"))
+        let file = folder("Ana").appending(path: LocalBoard.fileName)
+        let before = try Data(contentsOf: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: file.path)
+        let board = try #require(LocalBoard(opening: file, id: "ws_board"))
+        #expect(board.problem == .damaged)
+        #expect(throws: LocalBoard.Problem.self) { try board.merge(["x": Data(#"{"v":4,"id":"x"}"#.utf8)]) }
+        #expect(throws: LocalBoard.Problem.self) { try board.lines() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(try Data(contentsOf: file) == before)
+    }
+
+    @Test func halfAnEmojiFromTheCommandLineIsShownAsAMark() throws {
+        let ana = try start(), ben = try join("Ben", by: ana)
+        _ = try ana.board.createTicket(ticket("TITLE"))
+        let line = try #require(try ana.board.lines().last)
+        let half = String(decoding: line, as: UTF8.self).replacing("TITLE", with: #"a\\\ud83d\ud83d\ude00\ud83d"#)
+        var phone = ana.locked
+        try ben.receive(try phone.send([try ana.board.lines()[0], Data(half.utf8)], name: "Ana") + ana.locked.packets)
+        #expect(ben.unclearChanges == 0)
+        #expect(ben.board.state.tickets.map(\.title) == ["a\\\u{FFFD}\u{1F600}\u{FFFD}"])
+        #expect(try ben.board.lines().contains(Data(half.utf8)))
+    }
+
+    @Test func aChangeNobodyCanMakeSenseOfIsCounted() throws {
+        let ana = try start(), ben = try join("Ben", by: ana)
+        var phone = ana.locked
+        try ben.receive(try phone.send([Data(#"{"id":"odd","kind":5}"#.utf8)], name: "Ana") + ana.locked.packets)
+        #expect(ben.unclearChanges == 1)
+    }
+
+    @Test func twoVersionsOfOneChangeEndAsOne() throws {
+        let ana = try start(), ben = try join("Ben", by: ana)
+        try meet(ana, ben)
+        let line = String(decoding: try ana.board.lines()[0], as: UTF8.self).replacing("Kitchen", with: "Kitten")
+        let id = try #require(LockedJSON.change(Data(line.utf8))?.id)
+        try ben.board.merge([id: Data(line.utf8)])
+        try meet(ana, ben)
+        #expect(ana.board.workspace.name == ben.board.workspace.name)
+        #expect(try reopen("Ana")?.board.workspace.name == ben.board.workspace.name)
+        #expect(try ana.packetsToSend().isEmpty)
     }
 
     @Test func aBoardOnlyHereHasNoLockedFolder() throws {
