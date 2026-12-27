@@ -1,0 +1,129 @@
+{
+  "about": "A deleted ticket stays deleted, even if someone who had not heard edited it later.",
+  "now": "2026-12-01T10:00:59.000Z",
+  "events": [
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000001",
+      "ts": "2026-12-01T10:00:00.000Z",
+      "actor": "ana",
+      "kind": "workspace.init",
+      "payload": {
+        "key": "TST",
+        "name": "Test"
+      }
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000002",
+      "ts": "2026-12-01T10:00:01.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "number": 1,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "Deleted",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119201000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000003",
+      "ts": "2026-12-01T10:00:02.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "number": 2,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "Kept",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119202000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000004",
+      "ts": "2026-12-01T10:00:05.000Z",
+      "actor": "ana",
+      "kind": "ticket.delete",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900"
+      },
+      "hlc": "1796119205000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000005",
+      "ts": "2026-12-01T10:00:09.000Z",
+      "actor": "ben",
+      "kind": "ticket.set_field",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "field": "title",
+        "value": "Edited too late"
+      },
+      "hlc": "1796119209000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000006",
+      "ts": "2026-12-01T10:00:10.000Z",
+      "actor": "ben",
+      "kind": "comment.add",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "commentId": "01KDFX00000000000000000801",
+        "author": "ben",
+        "body": "Too late as well"
+      },
+      "hlc": "1796119210000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000007",
+      "ts": "2026-12-01T10:00:11.000Z",
+      "actor": "ben",
+      "kind": "ticket.set_field",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "field": "labels",
+        "value": [
+          "x",
+          "y"
+        ]
+      },
+      "hlc": "1796119211000-000000"
+    }
+  ],
+  "board": {
+    "tickets": [
+      {
+        "id": "TST-2",
+        "former_id": null,
+        "title": "Kept",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [
+          "x",
+          "y"
+        ],
+        "comments": [],
+        "held_by": null
+      }
+    ],
+    "relations": []
+  }
+}

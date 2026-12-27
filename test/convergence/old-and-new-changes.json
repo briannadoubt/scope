@@ -1,0 +1,89 @@
+{
+  "about": "Changes with and without a stamp, whose times disagree. Comparing stamps only when both have one gives these three no consistent order.",
+  "now": "2026-12-01T10:00:59.000Z",
+  "events": [
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000001",
+      "ts": "2026-12-01T10:00:00.000Z",
+      "actor": "ana",
+      "kind": "workspace.init",
+      "payload": {
+        "key": "TST",
+        "name": "Test"
+      }
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000002",
+      "ts": "2026-12-01T10:00:01.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "number": 1,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "First",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      }
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000012",
+      "ts": "2026-12-01T10:00:20.000Z",
+      "actor": "ana",
+      "kind": "ticket.set_field",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "field": "title",
+        "value": "Newest stamp"
+      },
+      "hlc": "1796119240000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000011",
+      "ts": "2026-12-01T10:00:30.000Z",
+      "actor": "ben",
+      "kind": "ticket.set_field",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "field": "title",
+        "value": "No stamp"
+      }
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000010",
+      "ts": "2026-12-01T10:00:35.000Z",
+      "actor": "cal",
+      "kind": "ticket.set_field",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "field": "title",
+        "value": "Oldest stamp"
+      },
+      "hlc": "1796119225000-000000"
+    }
+  ],
+  "board": {
+    "tickets": [
+      {
+        "id": "TST-1",
+        "former_id": null,
+        "title": "Newest stamp",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "comments": [],
+        "held_by": null
+      }
+    ],
+    "relations": []
+  }
+}

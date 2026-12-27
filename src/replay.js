@@ -13,7 +13,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 import { nowIso, openDb, defaultScopeDir, findScopeDir, getMeta, setMeta } from './db.js';
-import { compareEvents, formatActor } from './event-schema.js';
+import { compareEvents, formatActor, latestStamp } from './event-schema.js';
 import { resolveDisplayNumbers, nextNumberSeed } from './identity.js';
 import { committedEvents, readAllEvents, eventsDir, logHasInit } from './event-store.js';
 import { COLUMN_TO_FIELD, RELATION_INVERSE } from './enums.js';
@@ -110,6 +110,14 @@ function applyEventLoop(db, ordered, human, assignments) {
   return { applied, wsKey };
 }
 
+/** What later writes and reads need to know about the log, besides the board itself. */
+function rememberLog(db, events, renumbered) {
+  // New changes are stamped after this one (see emit in repo.js).
+  setMeta(db, 'last_stamp', latestStamp(events) ?? '');
+  // uid -> the number each renumbered ticket was created with.
+  setMeta(db, 'renumbered', JSON.stringify(Object.fromEntries(renumbered.map((r) => [r.ticketId, r.from]))));
+}
+
 /**
  * Rebuild the materialized tables of `db` from `events`. Wipes the ticket data
  * first, then applies every event in canonical order. The workspace singleton's
@@ -144,6 +152,7 @@ export function replayInto(db, events) {
 
     const { applied, wsKey } = applyEventLoop(db, ordered, human, assignments);
     materializeConflicts(db, ordered, human);
+    rememberLog(db, ordered, renumbered);
 
     // Orphan cleanup mirrors the FK CASCADE the live path relies on: a delete
     // event removes the ticket, so its comments/relations must go too even if
@@ -278,6 +287,7 @@ export function applyEvents(db, allEvents, newEvents) {
   db.pragma('foreign_keys = OFF');
   const tx = db.transaction(() => {
     const { applied, wsKey } = applyEventLoop(db, orderedNew, human, assignments);
+    rememberLog(db, orderedAll, renumbered);
 
     // Orphan cleanup: a new ticket.delete must cascade to its comments/relations
     // (mirrors the FK CASCADE), and any new relation/comment whose ticket was

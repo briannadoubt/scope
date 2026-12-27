@@ -13,6 +13,7 @@ import {
 import { getWorkspace } from './db.js';
 import { ScopeCliError } from './protocol.js';
 import { eventsDirForDb, readAllEvents } from './event-store.js';
+import { activeLeaseRows, supersededLeases } from './leases.js';
 import { boundedContext, contextOptions } from './context-view.js';
 
 const DISCOVERY_TYPES = new Set(['decision', 'fact', 'risk', 'blocker', 'question', 'handoff', 'evidence']);
@@ -79,12 +80,25 @@ function discoveryRow(row) {
   };
 }
 
-function latestLease(db, ticketId) {
-  return leaseRow(db.prepare('SELECT * FROM agent_leases WHERE ticket_id=? ORDER BY claimed_at DESC,lease_id DESC LIMIT 1').get(ticketId));
+/** The holder's lease, or the one behind the latest attempt when nobody holds the ticket. */
+function latestLease(db, ticketId, now = new Date()) {
+  const active = activeLease(db, ticketId, now);
+  if (active) return active;
+  const leases = db.prepare('SELECT * FROM agent_leases WHERE ticket_id=? ORDER BY claimed_at DESC,lease_id DESC').all(ticketId);
+  const { leaseId } = latestAttempt(db, ticketId, now) ?? {};
+  return leaseRow(leases.find((row) => row.lease_id === leaseId) ?? leases[0]);
 }
 
-function latestAttempt(db, ticketId) {
-  return attemptRow(db.prepare('SELECT * FROM agent_attempts WHERE ticket_id=? ORDER BY started_at DESC,attempt_id DESC LIMIT 1').get(ticketId));
+/**
+ * The holder's attempt, or the newest one when nobody holds the ticket. An attempt on a superseded
+ * claim only counts if it finished the work: two agents may both have worked while apart.
+ */
+function latestAttempt(db, ticketId, now = new Date()) {
+  const attempts = db.prepare('SELECT * FROM agent_attempts WHERE ticket_id=? ORDER BY started_at DESC,attempt_id DESC').all(ticketId);
+  const holder = activeLease(db, ticketId, now);
+  const superseded = supersededLeases(db, ticketId);
+  return attemptRow(attempts.find((row) => holder && row.lease_id === holder.leaseId)
+    ?? attempts.find((row) => !superseded.has(row.lease_id) || ['succeeded', 'handed_off'].includes(row.status)));
 }
 
 function latestDiscovery(db, ticketId, type = null) {
@@ -149,8 +163,8 @@ function verificationState(contract, attempt) {
 export function executionState(db, ticketId, { now = new Date() } = {}) {
   const ticket = getTicket(db, ticketId);
   if (!ticket) throw new ScopeCliError(`Ticket not found: ${ticketId}`, { code: 'NOT_FOUND' });
-  const lease = latestLease(db, ticketId);
-  const attempt = latestAttempt(db, ticketId);
+  const lease = latestLease(db, ticketId, now);
+  const attempt = latestAttempt(db, ticketId, now);
   const active = lease && !lease.releasedAt && lease.expiresAt > now.toISOString();
   const stale = lease && !lease.releasedAt && lease.expiresAt <= now.toISOString();
   const leaseState = !lease ? 'none' : lease.releasedAt ? 'released' : active ? 'active' : 'expired';
@@ -209,8 +223,16 @@ export function setContract(db, ticketId, contract, actor = null, model = null) 
 }
 
 export function activeLease(db, ticketId, now = new Date()) {
-  return leaseRow(db.prepare(`SELECT * FROM agent_leases WHERE ticket_id=? AND released_at IS NULL
-    AND expires_at>? ORDER BY claimed_at DESC,lease_id DESC LIMIT 1`).get(ticketId, now.toISOString()));
+  return leaseRow(activeLeaseRows(db, now, ticketId)[0]);
+}
+
+/** Stop an agent whose ticket turned out to be claimed first by an agent on another device. */
+function assertNotSuperseded(db, ticketId, leaseId, now = new Date()) {
+  if (!leaseId || !supersededLeases(db, ticketId).has(leaseId)) return;
+  const holder = activeLease(db, ticketId, now) ?? latestLease(db, ticketId, now);
+  throw new ScopeCliError(`${holder.agent} claimed ${ticketId} first, on another device. Stop work on it.`, {
+    code: 'LEASE_SUPERSEDED', details: { ticketId, leaseId, holder: { leaseId: holder.leaseId, agent: holder.agent } },
+  });
 }
 
 export function readiness(db, ticketId, { now = new Date(), capabilities = [] } = {}) {
@@ -317,8 +339,8 @@ export function parallelPlan(db, { capabilities = [], now = new Date(), parentId
     ...item,
     repositoryIntent: repositoryIntent(db, item.ticket),
   }));
-  const active = db.prepare(`SELECT * FROM agent_leases WHERE released_at IS NULL AND expires_at>?
-    ORDER BY ticket_id,claimed_at`).all(now.toISOString()).map(leaseRow);
+  const active = activeLeaseRows(db, now).map(leaseRow)
+    .sort((a, b) => (a.ticketId < b.ticketId ? -1 : a.ticketId > b.ticketId ? 1 : 0));
   const conflicts = [];
   const deferred = new Set();
   const activeIntents = active.map((lease) => {
@@ -386,7 +408,7 @@ function overlapWarnings(db, files, now, ticketId, worktree) {
   const intent = repositoryIntent(db, getTicket(db, ticketId));
   const wanted = { ...intent, files: [...new Set([...intent.files, ...(intentPaths(files) ?? [])])],
     worktree: worktree ?? intent.worktree };
-  return db.prepare(`SELECT * FROM agent_leases WHERE released_at IS NULL AND expires_at>? ORDER BY lease_id`).all(now.toISOString())
+  return activeLeaseRows(db, now)
     .flatMap((row) => {
       const declared = repositoryIntent(db, getTicket(db, row.ticket_id));
       const overlap = intentOverlap(wanted, { ...declared,
@@ -408,7 +430,11 @@ export function claimTicket(db, ticketId, options = {}) {
     const ttlMs = typeof options.ttlMs === 'number' ? options.ttlMs : parseDuration(options.ttl || '20m');
     const leaseId = ulid(now.getTime());
     const attemptId = ulid(now.getTime());
-    const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
+    // If another device's clock runs ahead, the last lease we know of can end in our future.
+    // Start after it, or this claim would look like one made while that lease was held.
+    const lastEnd = db.prepare('SELECT max(min(released_at,expires_at)) AS at FROM agent_leases WHERE ticket_id=?').get(ticketId).at;
+    const claimedAt = lastEnd && lastEnd > now.toISOString() ? lastEnd : now.toISOString();
+    const expiresAt = new Date(Date.parse(claimedAt) + ttlMs).toISOString();
     const files = options.files ?? [];
     const warnings = overlapWarnings(db, files, now, ticketId, options.worktree);
     const contract = getContract(db, ticketId);
@@ -421,19 +447,19 @@ export function claimTicket(db, ticketId, options = {}) {
       (lease_id,ticket_id,agent,capabilities,worktree,branch,base_sha,files,claimed_at,heartbeat_at,expires_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
       leaseId, ticketId, agent, json(options.capabilities ?? []), options.worktree ?? null,
-      options.branch ?? null, options.baseSha ?? null, json(files), now.toISOString(), now.toISOString(), expiresAt
+      options.branch ?? null, options.baseSha ?? null, json(files), claimedAt, claimedAt, expiresAt
     );
     db.prepare(`INSERT INTO agent_attempts
       (attempt_id,ticket_id,lease_id,agent,status,started_at) VALUES (?,?,?,?,?,?)`
-    ).run(attemptId, ticketId, leaseId, agent, 'running', now.toISOString());
+    ).run(attemptId, ticketId, leaseId, agent, 'running', claimedAt);
     const ticket = getTicket(db, ticketId);
     emitDomainEvent(db, 'agent.lease.claim', {
       ticketId: ticket.uid, leaseId, agent, capabilities: options.capabilities ?? [], files,
       worktree: options.worktree ?? null, branch: options.branch ?? null, baseSha: options.baseSha ?? null,
-      claimedAt: now.toISOString(), expiresAt,
+      claimedAt, expiresAt,
     }, agent, options.model);
     emitDomainEvent(db, 'agent.attempt.start', {
-      attemptId, ticketId: ticket.uid, leaseId, agent, startedAt: now.toISOString(),
+      attemptId, ticketId: ticket.uid, leaseId, agent, startedAt: claimedAt,
     }, agent, options.model);
     const claimedTicket = reconcileTicketStatus(db, ticketId, 'working', agent, options.model);
     emitDomainChange({ type: 'agent.lease.claimed', id: ticketId, leaseId, agent });
@@ -459,6 +485,7 @@ export function renewLease(db, leaseId, options = {}) {
       code: 'LEASE_EXPIRED', retryable: true,
     });
     if (agent && row.agent !== agent) throw new ScopeCliError('lease belongs to another agent', { code: 'LEASE_OWNERSHIP' });
+    assertNotSuperseded(db, row.ticket_id, leaseId, now);
     const expiresAt = new Date(now.getTime() + parseDuration(ttl)).toISOString();
     const files = Array.from(new Set([...parse(row.files, []), ...(options.files ?? [])])).sort();
     const worktree = options.worktree ?? row.worktree;
@@ -516,7 +543,7 @@ export function finishAttempt(db, attemptId, options = {}) {
     });
     // Finishing superseded history must not cancel/reset a newer worker or handoff.
     // Only the latest attempt owns the ticket's derived lifecycle.
-    if (options.reconcileStatus !== false && latestAttempt(db, attempt.ticketId)?.attemptId === attemptId) {
+    if (options.reconcileStatus !== false && latestAttempt(db, attempt.ticketId, options.now)?.attemptId === attemptId) {
       const role = outcome === 'succeeded' ? 'review'
         : outcome === 'cancelled' ? 'cancelled'
           : 'ready';
@@ -544,6 +571,7 @@ export function completeWork(db, ticketId, options = {}) {
     if (options.agent && attempt.agent !== options.agent) throw new ScopeCliError('attempt belongs to another agent', {
       code: 'ATTEMPT_OWNERSHIP', details: { expected: attempt.agent, actual: options.agent },
     });
+    assertNotSuperseded(db, ticketId, attempt.leaseId, options.now);
     const lease = activeLease(db, ticketId, options.now ?? new Date());
     if (!lease || lease.leaseId !== attempt.leaseId) throw new ScopeCliError('the attempt no longer owns an active lease', {
       code: 'LEASE_EXPIRED', retryable: true, details: { attemptId: attempt.attemptId, leaseId: attempt.leaseId },
@@ -606,7 +634,7 @@ export function createHandoff(db, ticketId, options = {}) {
     if (!ticket) throw new ScopeCliError(`Ticket not found: ${ticketId}`, { code: 'NOT_FOUND' });
     const summary = String(options.summary ?? '').trim();
     if (!summary) throw new ScopeCliError('handoff summary is required');
-    const attempt = options.attemptId ? getAttempt(db, options.attemptId) : latestAttempt(db, ticketId);
+    const attempt = options.attemptId ? getAttempt(db, options.attemptId) : latestAttempt(db, ticketId, options.now);
     if (attempt && attempt.ticketId !== ticketId) throw new ScopeCliError('attempt belongs to a different ticket', {
       code: 'ATTEMPT_TICKET_MISMATCH', details: { expected: ticketId, actual: attempt.ticketId },
     });
@@ -616,8 +644,9 @@ export function createHandoff(db, ticketId, options = {}) {
     const shouldFinish = options.finishAttempt === undefined ? attempt?.status === 'running' : options.finishAttempt;
     const lease = attempt?.leaseId
       ? leaseRow(db.prepare('SELECT * FROM agent_leases WHERE lease_id=?').get(attempt.leaseId))
-      : latestLease(db, ticketId);
+      : latestLease(db, ticketId, options.now);
     if (attempt && shouldFinish) {
+      assertNotSuperseded(db, ticketId, attempt.leaseId, options.now);
       const active = activeLease(db, ticketId, options.now ?? new Date());
       if (attempt.status !== 'running' || !active || active.leaseId !== attempt.leaseId) {
         throw new ScopeCliError('handoff can only finish the currently leased running attempt', {
@@ -731,7 +760,7 @@ function buildContextPack(db, ticketId, options) {
 export function agentMetrics(db, now = new Date()) {
   const attempts = db.prepare(`SELECT status,count(*) AS n FROM agent_attempts GROUP BY status`).all();
   const expiredLeases = db.prepare(`SELECT count(*) AS n FROM agent_leases WHERE released_at IS NULL AND expires_at<=?`).get(now.toISOString()).n;
-  const activeLeases = db.prepare(`SELECT count(*) AS n FROM agent_leases WHERE released_at IS NULL AND expires_at>?`).get(now.toISOString()).n;
+  const activeLeases = activeLeaseRows(db, now).length;
   const repeatedFailures = db.prepare(`SELECT ticket_id,count(*) AS failures FROM agent_attempts
     WHERE status='failed' GROUP BY ticket_id HAVING count(*)>1 ORDER BY failures DESC`).all();
   return { attempts: Object.fromEntries(attempts.map((row) => [row.status, row.n])), activeLeases, expiredLeases, repeatedFailures };

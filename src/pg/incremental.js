@@ -11,7 +11,7 @@
  * INTEGRATION INSTRUCTION (this module does not edit store.js).
  *
  * ── The tail-append invariant ───────────────────────────────────────────────
- * Replay is deterministic in canonical order: events sort by (ts, id) — see
+ * Replay is deterministic in canonical order — see
  * `compareEvents` — and `resolveDisplayNumbers` assigns display numbers in that
  * order. A new batch can be applied INCREMENTALLY (just fold its events onto the
  * existing cache, in canonical order) WITHOUT redoing prior work iff applying it
@@ -19,7 +19,7 @@
  * when the batch is a pure *tail append*:
  *
  *   every new event sorts strictly after the max already-applied event in
- *   canonical (ts, id) order
+ *   canonical order
  *       AND
  *   the batch introduces no ticket-number collision against the existing log
  *   (no `ticket.create` whose claimed number duplicates one already assigned —
@@ -31,7 +31,7 @@
  * correctly through the cache. The fast path is an optimization; the full replay
  * is the always-correct ground truth, and a golden test pins them equal.
  *
- * `isTailAppend` only decides the (ts,id) ordering half — the cheap, pure check.
+ * `isTailAppend` only decides the ordering half — the cheap, pure check.
  * The create-collision half needs the existing number set, so it is evaluated in
  * store.js where that set is already in hand (see INTEGRATION INSTRUCTIONS).
  */
@@ -74,7 +74,7 @@ export function isTailAppend(existingMax, batch) {
  * store.js to derive `existingMax` from the rows already on the log.
  *
  * @param {Array<{ts: string, id: string}>} events
- * @returns {{ts: string, id: string}|null}
+ * @returns {{ts: string, id: string, hlc?: string}|null}
  */
 export function canonicalMax(events) {
   if (!Array.isArray(events) || events.length === 0) return null;
@@ -82,5 +82,5 @@ export function canonicalMax(events) {
   for (let i = 1; i < events.length; i++) {
     if (compareEvents(max, events[i]) < 0) max = events[i];
   }
-  return { ts: max.ts, id: max.id };
+  return { ts: max.ts, id: max.id, ...(max.hlc ? { hlc: max.hlc } : {}) };
 }

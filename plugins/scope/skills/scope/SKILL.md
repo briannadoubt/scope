@@ -55,7 +55,8 @@ scope --json complete TICKET_ID --attempt ATTEMPT_ID --agent AGENT_ID \
 `handoff`, or `evidence` as its second positional argument. After `complete`,
 `handoff create`, or `lease release`, stop renewing that lease. On
 `NOT_FOUND` or `LEASE_EXPIRED`, re-read the ticket's execution state and do not
-retry the stale id. On `INVALID_ARGUMENT`, inspect `--help` or `capabilities`
+retry the stale id.
+On `LEASE_SUPERSEDED`, another device claimed the ticket first: stop work on it. On `INVALID_ARGUMENT`, inspect `--help` or `capabilities`
 and correct the request instead of replaying it unchanged.
 
 When the host has native subagents, run `scope --json ready --plan` and use a

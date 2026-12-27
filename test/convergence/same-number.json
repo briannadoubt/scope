@@ -1,0 +1,152 @@
+{
+  "about": "Two devices made ticket 1 while apart. The later one is renumbered and keeps its old number as former_id.",
+  "now": "2026-12-01T10:00:59.000Z",
+  "events": [
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000001",
+      "ts": "2026-12-01T10:00:00.000Z",
+      "actor": "ana",
+      "kind": "workspace.init",
+      "payload": {
+        "key": "TST",
+        "name": "Test"
+      }
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000002",
+      "ts": "2026-12-01T10:00:05.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "number": 1,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "Made first",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119205000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000003",
+      "ts": "2026-12-01T10:00:06.000Z",
+      "actor": "ben",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "number": 1,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "Made second",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119206000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000004",
+      "ts": "2026-12-01T10:00:07.000Z",
+      "actor": "ben",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000902",
+        "number": 2,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "After it on the same device",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119207000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000005",
+      "ts": "2026-12-01T10:00:08.000Z",
+      "actor": "ben",
+      "kind": "comment.add",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "commentId": "01KDFX00000000000000000800",
+        "author": "ben",
+        "body": "On the renumbered ticket"
+      },
+      "hlc": "1796119208000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000006",
+      "ts": "2026-12-01T10:00:09.000Z",
+      "actor": "ben",
+      "kind": "relation.add",
+      "payload": {
+        "fromId": "01KDFX00000000000000000901",
+        "toId": "01KDFX00000000000000000902",
+        "type": "blocks"
+      },
+      "hlc": "1796119209000-000000"
+    }
+  ],
+  "board": {
+    "tickets": [
+      {
+        "id": "TST-1",
+        "former_id": null,
+        "title": "Made first",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "comments": [],
+        "held_by": null
+      },
+      {
+        "id": "TST-2",
+        "former_id": "TST-1",
+        "title": "Made second",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "comments": [
+          "On the renumbered ticket"
+        ],
+        "held_by": null
+      },
+      {
+        "id": "TST-3",
+        "former_id": "TST-2",
+        "title": "After it on the same device",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "comments": [],
+        "held_by": null
+      }
+    ],
+    "relations": [
+      [
+        "TST-2",
+        "blocks",
+        "TST-3"
+      ],
+      [
+        "TST-3",
+        "blocked_by",
+        "TST-2"
+      ]
+    ]
+  }
+}

@@ -198,7 +198,8 @@ id, while `complete` takes the attempt id. `discover` takes the ticket id,
 then exactly one of `decision`, `fact`, `risk`, `blocker`, `question`,
 `handoff`, or `evidence`, followed by the body. After `complete`,
 `handoff create`, or `lease release`, stop renewing. On `NOT_FOUND` or
-`LEASE_EXPIRED`, re-read execution state instead of retrying the stale id. On
+`LEASE_EXPIRED`, re-read execution state instead of retrying the stale id.
+On `LEASE_SUPERSEDED`, another device claimed the ticket first: stop work on it. On
 `INVALID_ARGUMENT`, inspect `--help` or `capabilities` and correct the request
 before retrying.
 

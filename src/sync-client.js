@@ -9,6 +9,7 @@
  * real hub (inject `fetchImpl`).
  */
 import { readAllEvents, appendEvent, eventsDir } from './event-store.js';
+import { validateEvent } from './event-schema.js';
 import { syncFromLog, applyEvents } from './replay.js';
 import { getMeta, setMeta } from './db.js';
 
@@ -87,6 +88,9 @@ export async function syncWithRemote(db, scopeDir, { remote, remoteWorkspace, to
   // clean tail-append (the realtime common case, SCP-219), else a full replay
   // (which also covers cross-replica display-number collisions via renumber).
   const events = pull.events || [];
+  // Check the whole page before saving any of it. One change this version can't read stops the
+  // sync with an upgrade message, and the page is fetched again after the upgrade.
+  for (const e of events) validateEvent(e);
   const known = new Set(readAllEvents(dir).map((e) => e.id));
   for (const e of events) appendEvent(dir, e);
   const allAfter = readAllEvents(dir);
