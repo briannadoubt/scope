@@ -104,7 +104,7 @@ struct RecoveryTests {
         try await pair(ana, ben)
         await turns(ana, ben)
         #expect(ben.sync.hasRecoveryCode && ben.sync.members.count == 2 && !ben.sync.canJoin)
-        try ben.sync.remove(try #require(ben.sync.members.first { !$0.isThisDevice }).id)
+        try await ben.sync.remove(try #require(ben.sync.members.first { !$0.isThisDevice }).id)
         try ben.add("After Ana", to: "Kitchen")
         await turns(ben, ana)
         #expect(ana.sync.status == .removed && !ana.sync.hasRecoveryCode)
