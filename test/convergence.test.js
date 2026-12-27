@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import pg from 'pg';
 
 import { createTempScope } from './helpers.js';
-import { makeEvent, nextStamp, validateEvent } from '../src/event-schema.js';
+import { EVENT_FORMAT_VERSION, EVENT_KINDS, makeEvent, nextStamp, validateEvent } from '../src/event-schema.js';
 import { appendEvent, eventsDir, readAllEvents } from '../src/event-store.js';
 import { applyEvents, replayInto } from '../src/replay.js';
 import { canonicalMax, isTailAppend } from '../src/pg/incremental.js';
@@ -58,7 +58,7 @@ function boardOf(db, now) {
   return {
     tickets: tickets.map((t) => ({
       id: t.id, former_id: t.former_id ?? null, title: t.title, status: t.status, priority: t.priority, labels: t.labels,
-      comments: listComments(db, t.id).map((c) => c.body), held_by: activeLease(db, t.id, new Date(now))?.agent ?? null,
+      parent: t.parent_id ?? null, comments: listComments(db, t.id).map((c) => c.body), held_by: activeLease(db, t.id, new Date(now))?.agent ?? null,
     })),
     relations: db.prepare('SELECT from_ticket_id AS a, type, to_ticket_id AS b FROM ticket_relations').all()
       .map((r) => [r.a, r.type, r.b]).sort(byText),
@@ -100,7 +100,7 @@ test('the hosted database builds the same boards in any order', { skip }, async 
       const board = {
         tickets: state.tickets.sort((a, b) => a.number - b.number).map((t) => ({
           id: t.id, title: t.title, status: t.status, priority: t.priority, labels: t.labels,
-          comments: state.comments.filter((c) => c.ticket_id === t.id).map((c) => c.body),
+          parent: t.parent_id ?? null, comments: state.comments.filter((c) => c.ticket_id === t.id).map((c) => c.body),
         })),
         relations: state.relations.map((r) => [r.from_ticket_id, r.type, r.to_ticket_id]).sort(byText),
       };
@@ -258,4 +258,11 @@ test('a change from a newer Scope is kept for after an upgrade, and nothing on i
     assert.equal(readAllEvents(eventsDir(a.scopeDir)).length, before);
     assert.equal(getMeta(a.db, 'sync_cursor:https://hub.test:w'), null, 'the page is fetched again next time');
   } finally { cleanup(); }
+});
+
+test('the iOS app knows every kind of change', () => {
+  const source = readFileSync(new URL('../App/Sources/Local/BoardEvent.swift', import.meta.url), 'utf8');
+  const listed = source.slice(source.indexOf('static let kinds'), source.indexOf('var isFromNewerVersion')).match(/"[a-z_.]+"/g);
+  assert.deepEqual(listed.map((kind) => kind.slice(1, -1)).sort(), [...EVENT_KINDS].sort());
+  assert.match(source, new RegExp(`formatVersion = ${EVENT_FORMAT_VERSION}\\b`));
 });

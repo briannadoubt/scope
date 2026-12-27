@@ -159,6 +159,9 @@ async function applyEventLoop(client, T, ordered, human, assignments) {
 
 /** Orphan cleanup mirroring the SQLite FK CASCADE for a tenant. */
 async function cleanupOrphans(client, T) {
+  await client.query(
+    `UPDATE tickets SET parent_id=NULL WHERE tenant_id=$1
+       AND parent_id NOT IN (SELECT id FROM tickets WHERE tenant_id=$1)`, [T]);
   for (const table of ['agent_contracts','agent_leases','agent_attempts','agent_discoveries','agent_plans','agent_conflicts']) {
     await client.query(`DELETE FROM ${table} WHERE tenant_id=$1
       AND ticket_id NOT IN (SELECT id FROM tickets WHERE tenant_id=$1)`, [T]);

@@ -29,7 +29,7 @@ struct BoardEmptyStateView: View {
             icon
 
             VStack(spacing: 8) {
-                Text("Plan your first epic")
+                Text(isOnThisDevice ? "Add your first ticket" : "Plan your first epic")
                     .font(.title3.weight(.semibold))
 
                 Text(descriptionText)
@@ -41,7 +41,7 @@ struct BoardEmptyStateView: View {
             }
 
             VStack(spacing: 10) {
-                if Device.canCopy {
+                if Device.canCopy, !isOnThisDevice {
                     Button {
                         copyAgentPrompt()
                     } label: {
@@ -61,17 +61,7 @@ struct BoardEmptyStateView: View {
                     #endif
                 }
 
-                Button {
-                    onAddManually()
-                } label: {
-                    Label("Add a ticket manually", systemImage: "plus")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(!canAdd)
+                addButton
             }
             .frame(maxWidth: 320)
             .padding(.horizontal, 24)
@@ -83,18 +73,36 @@ struct BoardEmptyStateView: View {
 
     // MARK: - Pieces
 
+    /// Agents work through a hub, so on a board of this device's own the only way
+    /// to plan is by hand.
+    private var isOnThisDevice: Bool { workspace?.isOnThisDevice == true }
+
+    @ViewBuilder
+    private var addButton: some View {
+        let button = Button(action: onAddManually) {
+            Label(isOnThisDevice ? "Add a Ticket" : "Add a ticket manually", systemImage: "plus")
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+        }
+        .controlSize(.large)
+        .disabled(!canAdd)
+        if isOnThisDevice { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+    }
+
     private var icon: some View {
         ZStack {
             Circle()
                 .fill(Color.accentColor.opacity(0.10))
                 .frame(width: 96, height: 96)
-            Image(systemName: "sparkles")
+            Image(systemName: isOnThisDevice ? "square.3.layers.3d" : "sparkles")
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(Color.accentColor)
         }
     }
 
     private var descriptionText: String {
+        if isOnThisDevice { return "Everything you add is kept on this \(Device.kind), and works without a connection." }
         if let name = workspace?.displayName, !name.isEmpty {
             return "\(name) doesn't have any tickets yet. Ask your coding agent to scope an epic — or add one yourself."
         }

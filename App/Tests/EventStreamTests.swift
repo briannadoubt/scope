@@ -250,6 +250,43 @@ final class OnlineBoardTests: XCTestCase {
         return store
     }
 
+    /// The board on this device that was open last stays open, next to the hub's boards.
+    @MainActor
+    func testBoardOnThisDeviceAndAHubsBoardsTogether() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let settings = UserDefaults(suiteName: "Together-\(UUID().uuidString)")!
+        let profiles = RemoteConnectionProfileStore(defaults: settings, secretStore: InMemoryConnectionSecretStore())
+        func open() async -> AppStore {
+            let store = AppStore(
+                connectionStore: profiles, cache: BoardCache(root: cacheRoot),
+                localBoards: LocalBoards(root: cacheRoot.appending(path: "Boards")), settings: settings
+            )
+            store.openLocalBoards()
+            await store.restoreSavedConnection(session: session, startNetworkMonitor: false)
+            return store
+        }
+
+        let store = await open()
+        try store.startBoard(named: "Trip", key: "TRIP")
+        await store.connect(to: hub, token: "sk", session: session, remember: true, startNetworkMonitor: false)
+        await store.loadTickets()
+        XCTAssertEqual(store.allBoards.map(\.displayName), ["Trip", "Garden"])
+        XCTAssertEqual(store.tickets.map(\.id), ["GRDN-1"])
+        XCTAssertTrue(store.isOnlineBoard(store.workspaces[0]))
+        XCTAssertFalse(store.isOnlineBoard(store.boardsOnThisDevice[0]))
+        var again = await open()
+        XCTAssertEqual(again.selectedWorkspace?.displayName, "Garden")
+
+        store.selectedWorkspace = store.boardsOnThisDevice[0]
+        XCTAssertEqual(try profiles.load()?.workspaceId, "t1")
+        again = await open()
+        XCTAssertEqual(again.selectedWorkspace?.displayName, "Trip")
+        XCTAssertEqual(again.workspaces.map(\.id), ["t1"])
+        XCTAssertTrue(again.tickets.isEmpty)
+    }
+
     @MainActor
     func testOfflineShowsLastLoadedBoardReadOnlyUntilItIsBack() async throws {
         let live = await open()
@@ -354,7 +391,7 @@ final class OnlineBoardTests: XCTestCase {
     }
 }
 
-private final class InMemoryConnectionSecretStore: RemoteConnectionSecretStoring {
+final class InMemoryConnectionSecretStore: RemoteConnectionSecretStoring {
     var token: String?
 
     func saveToken(_ token: String) throws {

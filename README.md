@@ -87,9 +87,9 @@ trusted by the keychain.
   that promotes a survivor if the hub-owning process dies. Concurrent Claude
   Code sessions / previews / repos all converge on the same UI, no port flags
   required. Each repo keeps its own board.
-- **iOS app** — SwiftUI client that discovers the hub over Bonjour, pairs via
-  mTLS, and renders the same board + ticket detail + live updates. Lives in
-  `App/` in this repo.
+- **iOS app** — keeps boards on the device with no account, hub or connection. It
+  can also discover a hub over Bonjour, pair via mTLS, and show its boards with
+  live updates. Boards kept on the device do not sync yet. Lives in `App/` in this repo.
 - **Android app** — the same features in Kotlin and Compose, for phones,
   foldables and tablets. Build it from `Android/` in this repo.
 

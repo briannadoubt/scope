@@ -95,6 +95,7 @@
         "status": "in_progress",
         "priority": "high",
         "labels": [],
+        "parent": null,
         "comments": [],
         "held_by": null
       }

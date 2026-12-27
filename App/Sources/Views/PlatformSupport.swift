@@ -185,6 +185,18 @@ enum Device {
         #endif
     }
 
+    /// What this is, such as iPhone. The history of a board on this device says who
+    /// made a change, and with no account that is all there is to say.
+    static var kind: String {
+        #if os(macOS)
+        "Mac"
+        #elseif os(watchOS)
+        "Apple Watch"
+        #else
+        UIDevice.current.model
+        #endif
+    }
+
     /// Apple TV and Apple Watch have no clipboard.
     static let canCopy: Bool = {
         #if os(tvOS) || os(watchOS)

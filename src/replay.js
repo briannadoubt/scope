@@ -158,6 +158,7 @@ export function replayInto(db, events) {
     // event removes the ticket, so its comments/relations must go too even if
     // their events were applied earlier.
     db.exec(`
+      UPDATE tickets SET parent_id=NULL WHERE parent_id NOT IN (SELECT id FROM tickets);
       DELETE FROM ticket_comments WHERE ticket_id NOT IN (SELECT id FROM tickets);
       DELETE FROM ticket_relations
         WHERE from_ticket_id NOT IN (SELECT id FROM tickets)
@@ -293,6 +294,7 @@ export function applyEvents(db, allEvents, newEvents) {
     // (mirrors the FK CASCADE), and any new relation/comment whose ticket was
     // tombstoned earlier must be dropped — same invariant the full replay holds.
     db.exec(`
+      UPDATE tickets SET parent_id=NULL WHERE parent_id NOT IN (SELECT id FROM tickets);
       DELETE FROM ticket_comments WHERE ticket_id NOT IN (SELECT id FROM tickets);
       DELETE FROM ticket_relations
         WHERE from_ticket_id NOT IN (SELECT id FROM tickets)

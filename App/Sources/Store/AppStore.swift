@@ -5,6 +5,8 @@ import Foundation
 final class AppStore {
     @ObservationIgnored private let connectionStore: RemoteConnectionProfileStoring
     @ObservationIgnored private let cache: BoardCache
+    @ObservationIgnored private let localBoards: LocalBoards
+    @ObservationIgnored private let settings: UserDefaults
 
     /// Told about the saved hub, or `nil` once it is forgotten, so the iPhone can
     /// pass it to Apple Watch.
@@ -12,7 +14,13 @@ final class AppStore {
 
     var client: HubClient?
     var hubMeta: HubMeta?
+    /// The hub's boards.
     var workspaces: [Workspace] = []
+    /// The boards kept on this device, by name.
+    private var boardsHere: [LocalBoard] = []
+    /// Changes with every edit of a board on this device: `LocalBoard` isn't observed.
+    private(set) var boardsOnThisDevice: [Workspace] = []
+    var allBoards: [Workspace] { boardsOnThisDevice + workspaces }
 
     private var _selectedWorkspace: Workspace? = nil
     var selectedWorkspace: Workspace? {
@@ -20,6 +28,8 @@ final class AppStore {
         set {
             guard newValue?.id != _selectedWorkspace?.id else { return }
             _selectedWorkspace = newValue
+            settings.set(newValue?.isOnThisDevice == true ? newValue?.id : nil, forKey: Self.lastBoardKey)
+            if showLocalBoard() { return }
             client?.workspaceId = newValue?.id
             rememberSelectedWorkspace(newValue?.id)
             // Never leave the previous board's tickets under the new board's name.
@@ -35,6 +45,8 @@ final class AppStore {
     var boardColumns: [BoardColumn] = BoardColumn.defaults.filter { $0.kind != "cancelled" }
     var isLoading: Bool = false
     var error: String? = nil
+    /// What went wrong with the hub last, also while a board on this device is on screen.
+    private(set) var hubProblem: String?
 
     /// Bumped whenever the hub reports a relation add/remove over SSE. Relation
     /// changes don't alter the ticket list, so views that draw relations (the
@@ -62,27 +74,96 @@ final class AppStore {
 
     /// Whether tickets can be changed. A saved copy and a viewer's board can't be.
     var canEdit: Bool {
-        selectedWorkspace != nil && isOnline && savedCopyDate == nil && selectedWorkspace?.role != "viewer"
+        if let localBoard { return localBoard.problem == nil }
+        return selectedWorkspace != nil && isOnline && savedCopyDate == nil && selectedWorkspace?.role != "viewer"
     }
 
     /// Whether a board is kept online, not on the computer running the hub.
     func isOnlineBoard(_ workspace: Workspace) -> Bool {
-        hubMeta?.hosted == true || workspace.kind == "online"
+        !workspace.isOnThisDevice && (hubMeta?.hosted == true || workspace.kind == "online")
     }
 
     // MARK: - Connection
 
     init(
         connectionStore: RemoteConnectionProfileStoring = RemoteConnectionProfileStore(),
-        cache: BoardCache = BoardCache()
+        cache: BoardCache = BoardCache(),
+        localBoards: LocalBoards = LocalBoards(),
+        settings: UserDefaults = .standard
     ) {
+        self.localBoards = localBoards
+        self.settings = settings
         self.connectionStore = connectionStore
         self.cache = cache
     }
 
+    // MARK: - Boards on this device
+
+    private static let lastBoardKey = "lastBoardOnThisDevice"
+
+    /// The board on screen, if it is kept on this device.
+    private var localBoard: LocalBoard? {
+        guard let selected = _selectedWorkspace, selected.isOnThisDevice else { return nil }
+        return boardsHere.first { $0.id == selected.id }
+    }
+
+    /// Opens the boards kept on this device, and shows the one that was open last.
+    func openLocalBoards() {
+        guard LocalBoards.areAvailable else { return }
+        boardsHere = localBoards.open()
+        listLocalBoards()
+        let last = settings.string(forKey: Self.lastBoardKey)
+        if let board = boardsOnThisDevice.first(where: { $0.id == last }) { selectedWorkspace = board }
+    }
+
+    func startBoard(named name: String, key: String) throws {
+        let board = try localBoards.start(name, key: key)
+        boardsHere.append(board)
+        listLocalBoards()
+        selectedWorkspace = board.workspace
+    }
+
+    func renameBoard(to name: String) throws {
+        try localBoard?.rename(to: name)
+        listLocalBoards()
+        showLocalBoard()
+    }
+
+    /// Deletes the board on screen, which must be on this device.
+    func deleteBoard() throws {
+        guard let localBoard else { return }
+        try localBoards.delete(localBoard)
+        boardsHere.removeAll { $0 === localBoard }
+        listLocalBoards()
+        selectedWorkspace = allBoards.first
+    }
+
+    private func listLocalBoards() {
+        boardsOnThisDevice = boardsHere.map(\.workspace)
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    /// Shows the selected board if it is on this device. Returns whether it is.
+    @discardableResult
+    private func showLocalBoard() -> Bool {
+        guard let localBoard else { return false }
+        _selectedWorkspace = localBoard.workspace
+        savedCopyDate = nil
+        isLoading = false
+        error = localBoard.problem?.localizedDescription
+        boardColumns = localBoard.state.columns.filter { $0.kind != "cancelled" }
+        tickets = localBoard.problem == nil ? localBoard.state.tickets : []
+        return true
+    }
+
+    // MARK: - The hub
+
     func restoreSavedConnection(session: URLSession? = nil, startNetworkMonitor: Bool = true) async {
         do {
-            guard let saved = try connectionStore.load() else { return }
+            guard let saved = try connectionStore.load() else {
+                if _selectedWorkspace == nil { selectedWorkspace = boardsOnThisDevice.first }
+                return
+            }
             onSavedConnectionChange?(saved)
             await connect(
                 to: saved.baseURL,
@@ -90,6 +171,7 @@ final class AppStore {
                 session: session,
                 remember: false,
                 preferredWorkspaceId: saved.workspaceId,
+                keepsBoardOnScreen: localBoard != nil,
                 startNetworkMonitor: startNetworkMonitor
             )
         } catch {
@@ -104,9 +186,11 @@ final class AppStore {
         session: URLSession? = nil,
         remember: Bool = false,
         preferredWorkspaceId: String? = nil,
+        keepsBoardOnScreen: Bool = false,
         startNetworkMonitor: Bool = true
     ) async {
         error = nil
+        hubProblem = nil
         let cleanToken = token.flatMap { value in
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -120,11 +204,9 @@ final class AppStore {
         )
         client = hub
         hubAnswers = true
-        savedCopyDate = nil
         workspaces = []
-        _selectedWorkspace = nil
-        tickets = []
-        boardColumns = BoardColumn.defaults.filter { $0.kind != "cancelled" }
+        // A board on this device stays on screen until the hub's are here.
+        if localBoard == nil { clearBoard() }
         // Start watching the network path now that we actually have a hub
         // to talk to. The transition handler refreshes state when we come
         // back online so any writes that happened on the hub during the
@@ -141,14 +223,15 @@ final class AppStore {
             netMonitor.start()
         }
         await loadHubMeta()
-        await loadWorkspaces(preferredWorkspaceId: preferredWorkspaceId)
+        await loadWorkspaces(preferredWorkspaceId: keepsBoardOnScreen ? nil : preferredWorkspaceId)
+        if !keepsBoardOnScreen, localBoard != nil, let first = workspaces.first { selectedWorkspace = first }
 
-        if remember, error == nil {
+        if remember, hubProblem == nil {
             do {
                 let connection = SavedHubConnection(
                     baseURL: url,
                     token: cleanToken,
-                    workspaceId: selectedWorkspace?.id
+                    workspaceId: localBoard == nil ? selectedWorkspace?.id : nil
                 )
                 try connectionStore.save(connection)
                 onSavedConnectionChange?(connection)
@@ -163,12 +246,12 @@ final class AppStore {
         client = nil
         hubMeta = nil
         hubAnswers = true
-        savedCopyDate = nil
         cache.clear()
         workspaces = []
-        _selectedWorkspace = nil
-        tickets = []
-        boardColumns = BoardColumn.defaults.filter { $0.kind != "cancelled" }
+        if localBoard == nil {
+            clearBoard()
+            selectedWorkspace = boardsOnThisDevice.first
+        }
         if clearSavedConnection {
             do {
                 try connectionStore.clear()
@@ -176,6 +259,13 @@ final class AppStore {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    private func clearBoard() {
+        savedCopyDate = nil
+        _selectedWorkspace = nil
+        tickets = []
+        boardColumns = BoardColumn.defaults.filter { $0.kind != "cancelled" }
     }
 
     func loadHubMeta() async {
@@ -251,6 +341,9 @@ final class AppStore {
         let unreachable = (error as? URLError).map { $0.code != .cancelled && $0.code != .serverCertificateUntrusted }
             ?? (error as? HubClientError)?.isBoardUnreachable ?? false
         if unreachable { hubAnswers = false }
+        hubProblem = error.localizedDescription
+        // The hub's troubles are nothing to a board on this device.
+        guard localBoard == nil else { return }
         self.error = error.localizedDescription
     }
 
@@ -265,6 +358,7 @@ final class AppStore {
     // MARK: - Tickets
 
     func loadTickets() async {
+        if showLocalBoard() { return }
         guard let client, let workspace = selectedWorkspace else { return }
         isLoading = true
         defer { isLoading = false }
@@ -280,6 +374,7 @@ final class AppStore {
             savedCopyDate = nil
             hubAnswers = true
             error = nil
+            hubProblem = nil
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
@@ -296,6 +391,7 @@ final class AppStore {
     /// on the next keystroke) is silent. The workspace is injected by
     /// `HubClient.url(for:)`.
     func search(_ query: String) async -> [Ticket] {
+        if let localBoard { return localBoard.state.search(query) }
         guard let client else { return [] }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
@@ -318,6 +414,11 @@ final class AppStore {
     }
 
     func updateTicket(_ id: String, update: TicketUpdate) async throws {
+        if let localBoard {
+            try localBoard.updateTicket(id, update)
+            showLocalBoard()
+            return
+        }
         guard let client else { return }
         // Fail-fast on offline so the user sees the real reason instead of
         // a long URLSession timeout. The SSE reconnect path will refresh us
@@ -338,6 +439,11 @@ final class AppStore {
     }
 
     func createTicket(_ create: CreateTicket) async throws -> Ticket {
+        if let localBoard {
+            let ticket = try localBoard.createTicket(create)
+            showLocalBoard()
+            return ticket
+        }
         guard let client else {
             throw HubClientError.noData
         }
@@ -348,6 +454,11 @@ final class AppStore {
     }
 
     func deleteTicket(_ id: String) async throws {
+        if let localBoard {
+            try localBoard.deleteTicket(id)
+            showLocalBoard()
+            return
+        }
         guard let client else { return }
         guard isOnline, savedCopyDate == nil else { throw HubClientError.offline }
         try await client.delete("/api/tickets/\(id)")
@@ -363,6 +474,12 @@ final class AppStore {
     /// ticket. It's best-effort: a ticket whose request fails simply contributes
     /// no edges rather than failing the whole load.
     func loadRelationEdges(for ids: [String]) async -> [RelationEdge] {
+        if let localBoard {
+            let relations = Dictionary(grouping: localBoard.state.relations, by: \.from)
+            return RelationEdge.dedupe(from: relations.mapValues {
+                $0.map { TicketRelation(type: $0.type, toTicketId: $0.to, title: nil, status: nil) }
+            })
+        }
         guard let client else { return [] }
         var relationsByTicket: [String: [TicketRelation]] = [:]
         // Fetch sequentially. The previous withTaskGroup fan-out captured the
@@ -380,6 +497,7 @@ final class AppStore {
     }
 
     func loadHistory(before: String? = nil) async throws -> HistoryResponse {
+        if let localBoard { return HistoryResponse(entries: Array(localBoard.state.history.prefix(200)), limit: 200, before: nil) }
         guard let client else { throw HubClientError.noData }
         var path = "/api/history"
         if let before {

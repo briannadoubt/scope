@@ -1,0 +1,204 @@
+{
+  "about": "ben deletes the epic while ana moves another story into it. Its stories stay on the board, in no epic. Deleting a ticket also takes its links.",
+  "now": "2026-12-01T10:01:00.000Z",
+  "events": [
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000001",
+      "ts": "2026-12-01T10:00:01.000Z",
+      "actor": "ana",
+      "kind": "workspace.init",
+      "payload": {
+        "key": "TST",
+        "name": "Test"
+      },
+      "hlc": "1796119201000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000002",
+      "ts": "2026-12-01T10:00:02.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900",
+        "number": 1,
+        "keyPrefix": "TST",
+        "ticketType": "epic",
+        "title": "Epic",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119202000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000003",
+      "ts": "2026-12-01T10:00:03.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000901",
+        "number": 2,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "In the epic",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": "01KDFX00000000000000000900",
+        "labels": []
+      },
+      "hlc": "1796119203000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000004",
+      "ts": "2026-12-01T10:00:04.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000902",
+        "number": 3,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "Moved in",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119204000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000005",
+      "ts": "2026-12-01T10:00:05.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000903",
+        "number": 4,
+        "keyPrefix": "TST",
+        "ticketType": "epic",
+        "title": "Epic that stays",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": null,
+        "labels": []
+      },
+      "hlc": "1796119205000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000006",
+      "ts": "2026-12-01T10:00:06.000Z",
+      "actor": "ana",
+      "kind": "ticket.create",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000904",
+        "number": 5,
+        "keyPrefix": "TST",
+        "ticketType": "story",
+        "title": "In the other epic",
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "parentId": "01KDFX00000000000000000903",
+        "labels": []
+      },
+      "hlc": "1796119206000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000007",
+      "ts": "2026-12-01T10:00:07.000Z",
+      "actor": "ana",
+      "kind": "relation.add",
+      "payload": {
+        "fromId": "01KDFX00000000000000000900",
+        "toId": "01KDFX00000000000000000904",
+        "type": "blocks"
+      },
+      "hlc": "1796119207000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000010",
+      "ts": "2026-12-01T10:00:10.000Z",
+      "actor": "ben",
+      "kind": "ticket.delete",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000900"
+      },
+      "hlc": "1796119210000-000000"
+    },
+    {
+      "v": 3,
+      "id": "01KDFX00000000000000000011",
+      "ts": "2026-12-01T10:00:11.000Z",
+      "actor": "ana",
+      "kind": "ticket.set_field",
+      "payload": {
+        "ticketId": "01KDFX00000000000000000902",
+        "field": "parentId",
+        "value": "01KDFX00000000000000000900"
+      },
+      "hlc": "1796119211000-000000"
+    }
+  ],
+  "board": {
+    "tickets": [
+      {
+        "id": "TST-2",
+        "former_id": null,
+        "title": "In the epic",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "parent": null,
+        "comments": [],
+        "held_by": null
+      },
+      {
+        "id": "TST-3",
+        "former_id": null,
+        "title": "Moved in",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "parent": null,
+        "comments": [],
+        "held_by": null
+      },
+      {
+        "id": "TST-4",
+        "former_id": null,
+        "title": "Epic that stays",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "parent": null,
+        "comments": [],
+        "held_by": null
+      },
+      {
+        "id": "TST-5",
+        "former_id": null,
+        "title": "In the other epic",
+        "status": "todo",
+        "priority": "medium",
+        "labels": [],
+        "parent": "TST-4",
+        "comments": [],
+        "held_by": null
+      }
+    ],
+    "relations": []
+  }
+}

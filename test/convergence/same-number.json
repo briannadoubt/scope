@@ -110,6 +110,7 @@
         "status": "todo",
         "priority": "medium",
         "labels": [],
+        "parent": null,
         "comments": [],
         "held_by": null
       },
@@ -120,6 +121,7 @@
         "status": "todo",
         "priority": "medium",
         "labels": [],
+        "parent": null,
         "comments": [
           "On the renumbered ticket"
         ],
@@ -132,6 +134,7 @@
         "status": "todo",
         "priority": "medium",
         "labels": [],
+        "parent": null,
         "comments": [],
         "held_by": null
       }

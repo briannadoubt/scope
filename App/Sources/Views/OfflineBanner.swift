@@ -31,7 +31,7 @@ struct OfflineBanner: View {
     }
 
     private var isShown: Bool {
-        guard store.client != nil else { return false }
+        guard store.client != nil, store.selectedWorkspace?.isOnThisDevice != true else { return false }
         if store.savedCopyDate != nil, store.error != nil { return true }
         return store.netMonitor.hasInitialState && !store.isOnline
     }

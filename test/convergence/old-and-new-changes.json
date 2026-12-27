@@ -80,6 +80,7 @@
         "status": "todo",
         "priority": "medium",
         "labels": [],
+        "parent": null,
         "comments": [],
         "held_by": null
       }

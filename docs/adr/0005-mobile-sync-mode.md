@@ -1,6 +1,10 @@
 # ADR 0005: Mobile Sync Mode
 
-Status: accepted
+Status: accepted for boards that come from a hub.
+
+Amended by SCP-390: the app also keeps boards of its own. For those it holds the event
+log and replays it on the device (`App/Sources/Local/`), checked against the command
+line by `test/convergence/*.json`. They do not sync yet.
 
 ## Context
 

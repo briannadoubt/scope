@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Full-screen onboarding shown when no hub is connected.
+/// Finds a hub and connects to it.
 ///
 /// Automatically starts Bonjour scanning on appear and stops it on disappear.
 /// Users can connect to a hosted Scope remote with an API key, or tap a
@@ -8,6 +8,10 @@ import SwiftUI
 struct ConnectionView: View {
 
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    /// Over a board or the welcome screen, and closed once the hub's boards are here.
+    var isSheet = false
 
     // MARK: Private state
 
@@ -43,6 +47,9 @@ struct ConnectionView: View {
                         .environment(store)
                         .sheetSize()
                 }
+        }
+        .onChange(of: store.workspaces.isEmpty) { _, isEmpty in
+            if isSheet, !isEmpty { dismiss() }
         }
         .onAppear { discovery.startScanning() }
         .onDisappear { discovery.stopScanning() }
@@ -128,6 +135,9 @@ struct ConnectionView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        if isSheet {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        }
         ToolbarItem(placement: .trailingBar) {
             Button {
                 showManualEntry = true
@@ -179,7 +189,7 @@ struct ConnectionView: View {
             remember: remember
         )
 
-        if let storeError = store.error {
+        if let storeError = store.hubProblem {
             connectError = storeError
         }
 
