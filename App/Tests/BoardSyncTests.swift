@@ -87,32 +87,35 @@ struct LockedBoardTests {
     }
 }
 
+/// Keys in memory instead of the Keychain.
+final class TestSecrets: DeviceKeyStoring, @unchecked Sendable {
+    var items: [String: Data] = [:]
+    func save(_ secret: Data, as name: String) { items[name] = secret }
+    func load(_ name: String) -> Data? { items[name] }
+    func delete(_ name: String) { items[name] = nil }
+}
+
 @MainActor
 struct BoardSyncTests {
     let root = FileManager.default.temporaryDirectory.appending(path: "Sync-\(UUID().uuidString)")
-    let secrets = Secrets()
-
-    final class Secrets: DeviceKeyStoring, @unchecked Sendable {
-        var items: [String: Data] = [:]
-        func save(_ secret: Data, as name: String) { items[name] = secret }
-        func load(_ name: String) -> Data? { items[name] }
-        func delete(_ name: String) { items[name] = nil }
-    }
+    let place = MailboxPlace.new()
 
     private func folder(_ name: String) -> URL { root.appending(path: "\(name)/ws_board") }
 
     private func start(_ name: String = "Ana") throws -> BoardSync {
-        try BoardSync.start(LocalBoard(starting: "Kitchen", key: "KR", in: folder(name)), in: folder(name), secrets: secrets)
+        try BoardSync(
+            sharing: LocalBoard(starting: "Kitchen", key: "KR", in: folder(name)), as: DeviceKeys(), mailbox: place, in: folder(name)
+        )
     }
 
     private func join(_ name: String, by other: BoardSync) throws -> BoardSync {
         let device = DeviceKeys()
-        return try BoardSync.join(try other.add(device.card), as: device, in: folder(name), secrets: secrets)
+        return try BoardSync(joining: try other.add(device.card), as: device, mailbox: place, in: folder(name), board: nil)
     }
 
-    private func reopen(_ name: String) throws -> BoardSync? {
+    private func reopen(_ name: String, as device: DeviceKeys) throws -> BoardSync? {
         let board = try #require(LocalBoard(opening: folder(name).appending(path: LocalBoard.fileName), id: "ws_board"))
-        return try BoardSync.open(board, in: folder(name), secrets: secrets)
+        return try BoardSync(opening: board, as: device, in: folder(name))
     }
 
     private func meet(_ devices: BoardSync...) throws {
@@ -196,13 +199,13 @@ struct BoardSyncTests {
         try meet(ana, ben)
         _ = try ben.board.createTicket(ticket("Two"))
         let packets = try ben.packetsToSend()
-        let again = try #require(try reopen("Ben"))
+        let again = try #require(try reopen("Ben", as: ben.locked.device))
         #expect(again.board.state.tickets == ben.board.state.tickets)
         #expect(Set(again.locked.packets) == Set(ben.locked.packets))
         #expect(try again.packetsToSend().isEmpty)
         try ana.receive(packets)
         #expect(ana.board.state.tickets.map(\.title) == ["One", "Two"])
-        #expect(try reopen("Ana")?.board.state.tickets == ana.board.state.tickets)
+        #expect(try reopen("Ana", as: ana.locked.device)?.board.state.tickets == ana.board.state.tickets)
     }
 
     /// The app can close after saving packets and before adding their changes.
@@ -214,18 +217,15 @@ struct BoardSyncTests {
         _ = try ana.board.createTicket(ticket("One"))
         try meet(ana, ben)
         try before.write(to: file)
-        #expect(try reopen("Ben")?.board.state.tickets.map(\.title) == ["One"])
+        #expect(try reopen("Ben", as: ben.locked.device)?.board.state.tickets.map(\.title) == ["One"])
     }
 
-    @Test func aRestoredDeviceHasToBeAddedAgainAndKeepsItsEdits() throws {
+    @Test func aDeviceAddedAgainKeepsItsEdits() throws {
         let ana = try start(), ben = try join("Ben", by: ana)
         try meet(ana, ben)
         _ = try ben.board.createTicket(ticket("Only here"))
-        // Restored on a new device: the packets come along or not, the keys don't.
-        secrets.items = [:]
-        #expect(throws: BoardSync.Problem.self) { try reopen("Ben") }
         let device = DeviceKeys()
-        let again = try BoardSync.join(try ana.add(device.card), as: device, in: folder("Ben"), secrets: secrets)
+        let again = try BoardSync(joining: try ana.add(device.card), as: device, mailbox: place, in: folder("Ben"), board: ben.board)
         try meet(ana, again)
         #expect(ana.board.state.tickets.map(\.title) == ["Only here"])
     }
@@ -260,7 +260,7 @@ struct BoardSyncTests {
         _ = try ben.board.createTicket(ticket("Two"))
         _ = try ben.packetsToSend()
         #expect(packets.isSubset(of: ben.locked.packets))
-        let again = try #require(try reopen("Ben"))
+        let again = try #require(try reopen("Ben", as: ben.locked.device))
         #expect(again.locked.canSend && Set(again.locked.packets) == Set(ben.locked.packets))
         try meet(ana, again)
         #expect(Set(ana.board.state.tickets.map(\.title)) == ["One", "Two"])
@@ -325,13 +325,13 @@ struct BoardSyncTests {
         try ben.board.merge([id: Data(line.utf8)])
         try meet(ana, ben)
         #expect(ana.board.workspace.name == ben.board.workspace.name)
-        #expect(try reopen("Ana")?.board.workspace.name == ben.board.workspace.name)
+        #expect(try reopen("Ana", as: ana.locked.device)?.board.workspace.name == ben.board.workspace.name)
         #expect(try ana.packetsToSend().isEmpty)
     }
 
     @Test func aBoardOnlyHereHasNoLockedFolder() throws {
         _ = try LocalBoard(starting: "Alone", key: "AL", in: folder("Dee"))
-        #expect(try reopen("Dee") == nil)
+        #expect(try reopen("Dee", as: DeviceKeys()) == nil)
     }
 
     @Test func theRealKeychainKeepsKeysOnThisDevice() throws {

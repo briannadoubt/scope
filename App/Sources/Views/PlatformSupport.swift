@@ -94,6 +94,16 @@ extension View {
         #endif
     }
 
+    /// A tap in the hand or on the wrist once something worked.
+    @ViewBuilder
+    func feelsSuccess(when isDone: Bool) -> some View {
+        #if os(visionOS)
+        self
+        #else
+        sensoryFeedback(.success, trigger: isDone) { _, isDone in isDone }
+        #endif
+    }
+
     /// The outline of a view while it is held or dragged.
     @ViewBuilder
     func liftShape(_ shape: some Shape) -> some View {
@@ -175,7 +185,16 @@ struct LongTextField: View {
 
 @MainActor
 enum Device {
+    /// What the person's other devices call this one.
     static var name: String {
+        get { UserDefaults.standard.string(forKey: "deviceName") ?? usualName }
+        set {
+            let name = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(name.isEmpty ? nil : String(name.prefix(60)), forKey: "deviceName")
+        }
+    }
+
+    private static var usualName: String {
         #if os(macOS)
         Host.current().localizedName ?? "Mac"
         #elseif os(watchOS)

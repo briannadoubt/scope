@@ -37,6 +37,7 @@ enum PairingError: LocalizedError {
     case badServerResponse(String)
     case identityCreationFailed
     case caFingerprintMismatch
+    case unknownHub
 
     var errorDescription: String? {
         switch self {
@@ -46,6 +47,7 @@ enum PairingError: LocalizedError {
         case .badServerCertificate:         return "Server certificate validation failed"
         case .badServerResponse(let m):     return "Bad server response: \(m)"
         case .identityCreationFailed:       return "Could not build client identity from signed certificate"
+        case .unknownHub:                   return "Scope can't tell whether this is your hub."
         case .caFingerprintMismatch:        return "Server CA fingerprint does not match expected value"
         }
     }
@@ -71,9 +73,14 @@ final class PairingManager: NSObject, @unchecked Sendable {
         self.isPaired = KeychainStore.shared.isPaired(for: hub.id)
     }
 
+    /// Whether the hub said which certificate to expect, so another can't take its place.
+    var isIdentified: Bool { hub.caFingerprint != nil }
+
     // MARK: - Public API
 
-    func pair(code: String, deviceName: String) async throws {
+    /// `trustsUnknownHub` is the person's own answer when the hub can't be identified.
+    func pair(code: String, deviceName: String, trustsUnknownHub: Bool = false) async throws {
+        guard isIdentified || trustsUnknownHub else { throw PairingError.unknownHub }
         isPairing = true
         error = nil
         defer { isPairing = false }
@@ -346,7 +353,7 @@ extension PairingManager: URLSessionDelegate {
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         guard let fingerprint = hub.caFingerprint else {
-            // No pinned fingerprint — trust anything (first-time discovery).
+            // `pair` got here only because the person chose to trust it.
             completionHandler(.useCredential, URLCredential(trust: serverTrust))
             return
         }

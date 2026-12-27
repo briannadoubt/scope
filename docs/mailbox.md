@@ -4,7 +4,7 @@ A mailbox holds a board's locked packets ([format](locked-sync-format.md)) until
 board's other devices fetch them. It has no key, so whoever runs it can't read a board,
 change a packet or invent one.
 
-It can see internet addresses, how many devices a board has, when packets arrive and
+It can see internet addresses, which boards share devices, how many devices a board has, when packets arrive and
 their rough size. It can also lose or hide packets. Losing them loses no changes,
 because every device has the whole board and sends it again.
 
@@ -61,7 +61,7 @@ lowercase hex, made by the device that creates it. Paths follow the mailbox's ad
 | `POST /meetings/ID` `{note}` | leaves a note for a device sharing the same QR code |
 | `GET /meetings/ID?after=N&wait=1` | `{notes}`, once there are more than N |
 
-A device's `key` is its public signing key for that board. Requests about a box carry
+A device's `key` is its public signing key. It uses the same one for all its boards. Requests about a box carry
 
 ```
 Authorization: Scope-Device KEY TIME SIGNATURE

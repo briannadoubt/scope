@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @State private var scanned: MeetingCode?
 
     /// DEBUG launch hook: jump straight to the graph (see `ScopeApp`).
     private static var forcedGraphView: Bool {
@@ -20,6 +21,11 @@ struct RootView: View {
             screen
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: store.isOnline)
+        #if !os(tvOS)
+        // The system's camera opens Scope with the code it read.
+        .onOpenURL { scanned = MeetingCode($0) }
+        .sheet(item: $scanned) { AddDeviceView(letsIn: $0.role == .wantsIn, sync: store.devices, scanned: $0).sheetSize() }
+        #endif
     }
 
     @ViewBuilder
@@ -195,6 +201,10 @@ struct WorkspaceOverviewView: View {
                         }
                     }
 
+                    #if !os(tvOS)
+                    if ws.isOnThisDevice { BoardMailboxSection(sync: store.devices, board: ws.id) }
+                    #endif
+
                     if ws.isOnThisDevice {
                         Section {
                             Button("Rename Board") {
@@ -204,7 +214,9 @@ struct WorkspaceOverviewView: View {
                             .disabled(!store.canEdit)
                             Button("Delete Board", role: .destructive) { isDeleting = true }
                         } footer: {
-                            Text("This board is only on this \(Device.kind). It is included in your device's backups.")
+                            Text(store.devices.isOn
+                                ? "This board is on all your devices."
+                                : "This board is only on this \(Device.kind). It is included in your device's backups.")
                         }
                     }
                 }
@@ -221,7 +233,9 @@ struct WorkspaceOverviewView: View {
                     Button("Cancel", role: .cancel) {}
                     Button("Delete Board", role: .destructive) { attempt { try store.deleteBoard() } }
                 } message: {
-                    Text("Its tickets and history are deleted from this \(Device.kind). This can't be undone.")
+                    Text(store.devices.isOn
+                        ? "Its tickets and history are deleted from all your devices. This can't be undone."
+                        : "Its tickets and history are deleted from this \(Device.kind). This can't be undone.")
                 }
                 .alert("Couldn't Change the Board", isPresented: .init(
                     get: { problem != nil }, set: { if !$0 { problem = nil } }
@@ -353,9 +367,15 @@ private struct HistoryEntryRow: View {
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var isConnecting = false
+    #if !os(tvOS)
+    @State private var devicesRequest: DevicesRequest?
+    #endif
 
     var body: some View {
         Form {
+            #if !os(tvOS)
+            DevicesSection(sync: store.devices, request: $devicesRequest)
+            #endif
             Section("Hub") {
                 if let url = store.client?.baseURL {
                     LabeledContent("URL", value: url.absoluteString)
@@ -390,6 +410,9 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $isConnecting) { ConnectionView(isSheet: true).sheetSize() }
+        #if !os(tvOS)
+        .devicesRequests(store.devices, $devicesRequest)
+        #endif
         .navigationTitle("Settings")
     }
 }

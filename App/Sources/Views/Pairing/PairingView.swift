@@ -11,6 +11,7 @@ struct PairingView: View {
 
     @State private var manager: PairingManager
     @State private var code: String = ""
+    @State private var isAskingToTrust = false
     @State private var deviceName: String = Device.name
 
     // MARK: - Init
@@ -102,7 +103,7 @@ struct PairingView: View {
     private var actionSection: some View {
         Section {
             Button {
-                Task { try? await attemptPairing() }
+                if manager.isIdentified { pair() } else { isAskingToTrust = true }
             } label: {
                 HStack {
                     Spacer()
@@ -112,8 +113,16 @@ struct PairingView: View {
                 }
             }
             .disabled(!canPair)
+            .alert("Is This Your Hub?", isPresented: $isAskingToTrust) {
+                Button("Cancel", role: .cancel) {}
+                Button("Pair Anyway") { pair() }
+            } message: {
+                Text("Scope can't check that \(hub.baseURL.host() ?? hub.name) is really your hub. Only go on if you trust this network, because somebody on it could pretend to be your hub and read your boards.")
+            }
         }
     }
+
+    private func pair() { Task { try? await attemptPairing() } }
 
     private func errorSection(_ message: String) -> some View {
         Section {
@@ -152,7 +161,7 @@ struct PairingView: View {
     private func attemptPairing() async throws {
         let trimmedCode = code.filter(\.isNumber)
         let trimmedName = deviceName.trimmingCharacters(in: .whitespaces)
-        try await manager.pair(code: trimmedCode, deviceName: trimmedName)
+        try await manager.pair(code: trimmedCode, deviceName: trimmedName, trustsUnknownHub: true)
         // pair() throws on failure; reaching this line means it succeeded.
         // Call the transition directly instead of waiting for the @Observable
         // change to propagate through .onChange — see the .task modifier in

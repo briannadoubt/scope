@@ -90,6 +90,9 @@ struct LockedBoard {
         receive(packets)
     }
 
+    /// The public keys of a device that was ever added.
+    func card(of device: String) -> DeviceKeys.Card? { known[device]?.card }
+
     /// Each device's own packets are in the order it made them.
     var packets: [Data] { held.values.sorted { ($0.content?.number ?? 0) < ($1.content?.number ?? 0) }.map(\.bytes) }
 
