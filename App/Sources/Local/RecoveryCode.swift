@@ -23,9 +23,13 @@ struct RecoveryCode: Equatable, Sendable {
     /// `nil` if there is none, or a letter is wrong.
     init?(text: String) {
         let upper = text.uppercased()
+        // As it is written, with dashes and nothing else.
+        let written = upper.split { !$0.isLetter && !$0.isNumber && !"-‐‑‒–—".contains($0) }
+        // Or with spaces. "Code" could be the first part of one, so the last that fits is it.
         let words = upper.split { !$0.isLetter && !$0.isNumber }
-        let found = words.indices.dropLast(6).lazy.compactMap { Self.secret(in: words[$0..<$0 + 7].joined()) }.first
-        // Without the dashes, or with spaces in other places.
+        let found = written.lazy.compactMap { Self.secret(in: String($0)) }.first
+            ?? words.indices.dropLast(6).reversed().lazy.compactMap { Self.secret(in: words[$0..<$0 + 7].joined()) }.first
+        // Or with spaces in other places.
         guard let secret = found ?? Self.secret(in: upper) else { return nil }
         self.secret = secret
     }
