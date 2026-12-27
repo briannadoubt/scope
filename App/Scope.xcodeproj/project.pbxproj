@@ -75,13 +75,26 @@
 		C391000000000000000000C2 /* LockedBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000C1 /* LockedBoard.swift */; };
 		C391000000000000000000A2 /* LockedJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000A1 /* LockedJSON.swift */; };
 		C391000000000000000000B2 /* BoardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000B1 /* BoardSync.swift */; };
+		C38000000000000000000D02 /* DeviceKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000D01 /* DeviceKeyStore.swift */; };
+		C38000000000000000000E02 /* LockedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000E01 /* LockedStore.swift */; };
+		C38000000000000000000F02 /* Mailbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000F01 /* Mailbox.swift */; };
+		C38000000000000000000802 /* DeviceGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000801 /* DeviceGroup.swift */; };
+		C38000000000000000000902 /* DeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000901 /* DeviceSync.swift */; };
+		C38000000000000000000702 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000701 /* Meeting.swift */; };
 		C390000000000000000000C3 /* LocalBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000C1 /* LocalBoard.swift */; };
 		C391000000000000000000C3 /* LockedBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000C1 /* LockedBoard.swift */; };
 		C391000000000000000000A3 /* LockedJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000A1 /* LockedJSON.swift */; };
 		C391000000000000000000B3 /* BoardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000B1 /* BoardSync.swift */; };
+		C38000000000000000000D03 /* DeviceKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000D01 /* DeviceKeyStore.swift */; };
+		C38000000000000000000E03 /* LockedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000E01 /* LockedStore.swift */; };
+		C38000000000000000000F03 /* Mailbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000F01 /* Mailbox.swift */; };
+		C38000000000000000000803 /* DeviceGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000801 /* DeviceGroup.swift */; };
+		C38000000000000000000903 /* DeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000901 /* DeviceSync.swift */; };
+		C38000000000000000000703 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000701 /* Meeting.swift */; };
 		C390000000000000000000D2 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000D1 /* WelcomeView.swift */; };
 		C390000000000000000000E2 /* LocalBoardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000E1 /* LocalBoardTests.swift */; };
 		C391000000000000000000E2 /* BoardSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000E1 /* BoardSyncTests.swift */; };
+		C38000000000000000000602 /* DeviceSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000601 /* DeviceSyncTests.swift */; };
 		C390000000000000000000F2 /* convergence in Resources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000F1 /* convergence */; };
 		C391000000000000000000F2 /* locked-sync in Resources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000F1 /* locked-sync */; };
 /* End PBXBuildFile section */
@@ -169,9 +182,16 @@
 		C391000000000000000000C1 /* LockedBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedBoard.swift; sourceTree = "<group>"; };
 		C391000000000000000000A1 /* LockedJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedJSON.swift; sourceTree = "<group>"; };
 		C391000000000000000000B1 /* BoardSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardSync.swift; sourceTree = "<group>"; };
+		C38000000000000000000D01 /* DeviceKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKeyStore.swift; sourceTree = "<group>"; };
+		C38000000000000000000E01 /* LockedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedStore.swift; sourceTree = "<group>"; };
+		C38000000000000000000F01 /* Mailbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mailbox.swift; sourceTree = "<group>"; };
+		C38000000000000000000801 /* DeviceGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceGroup.swift; sourceTree = "<group>"; };
+		C38000000000000000000901 /* DeviceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSync.swift; sourceTree = "<group>"; };
+		C38000000000000000000701 /* Meeting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Meeting.swift; sourceTree = "<group>"; };
 		C390000000000000000000D1 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		C390000000000000000000E1 /* LocalBoardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBoardTests.swift; sourceTree = "<group>"; };
 		C391000000000000000000E1 /* BoardSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardSyncTests.swift; sourceTree = "<group>"; };
+		C38000000000000000000601 /* DeviceSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSyncTests.swift; sourceTree = "<group>"; };
 		C390000000000000000000F1 /* convergence */ = {isa = PBXFileReference; lastKnownFileType = folder; name = convergence; path = ../test/convergence; sourceTree = SOURCE_ROOT; };
 		C391000000000000000000F1 /* locked-sync */ = {isa = PBXFileReference; lastKnownFileType = folder; name = locked-sync; path = ../test/locked-sync; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -199,6 +219,7 @@
 			children = (
 				C390000000000000000000E1 /* LocalBoardTests.swift */,
 				C391000000000000000000E1 /* BoardSyncTests.swift */,
+				C38000000000000000000601 /* DeviceSyncTests.swift */,
 				C390000000000000000000F1 /* convergence */,
 				C391000000000000000000F1 /* locked-sync */,
 				0A4F7BC21D2E3F4051627384 /* EventStreamTests.swift */,
@@ -389,6 +410,12 @@
 				C391000000000000000000C1 /* LockedBoard.swift */,
 				C391000000000000000000A1 /* LockedJSON.swift */,
 				C391000000000000000000B1 /* BoardSync.swift */,
+				C38000000000000000000D01 /* DeviceKeyStore.swift */,
+				C38000000000000000000E01 /* LockedStore.swift */,
+				C38000000000000000000F01 /* Mailbox.swift */,
+				C38000000000000000000801 /* DeviceGroup.swift */,
+				C38000000000000000000901 /* DeviceSync.swift */,
+				C38000000000000000000701 /* Meeting.swift */,
 			);
 			path = Local;
 			sourceTree = "<group>";
@@ -531,6 +558,7 @@
 			files = (
 				C390000000000000000000E2 /* LocalBoardTests.swift in Sources */,
 				C391000000000000000000E2 /* BoardSyncTests.swift in Sources */,
+				C38000000000000000000602 /* DeviceSyncTests.swift in Sources */,
 				0A4F7BC01D2E3F4051627384 /* EventStreamTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -545,6 +573,12 @@
 				C391000000000000000000C3 /* LockedBoard.swift in Sources */,
 				C391000000000000000000A3 /* LockedJSON.swift in Sources */,
 				C391000000000000000000B3 /* BoardSync.swift in Sources */,
+				C38000000000000000000D03 /* DeviceKeyStore.swift in Sources */,
+				C38000000000000000000E03 /* LockedStore.swift in Sources */,
+				C38000000000000000000F03 /* Mailbox.swift in Sources */,
+				C38000000000000000000803 /* DeviceGroup.swift in Sources */,
+				C38000000000000000000903 /* DeviceSync.swift in Sources */,
+				C38000000000000000000703 /* Meeting.swift in Sources */,
 				23C217148172221B4B900580 /* ScopeWatchApp.swift in Sources */,
 				0B2A44E9AE5DCEAEAD8CA7AC /* WatchViews.swift in Sources */,
 				F8335915D44BC07350D639B4 /* AppStore.swift in Sources */,
@@ -578,6 +612,12 @@
 				C391000000000000000000C2 /* LockedBoard.swift in Sources */,
 				C391000000000000000000A2 /* LockedJSON.swift in Sources */,
 				C391000000000000000000B2 /* BoardSync.swift in Sources */,
+				C38000000000000000000D02 /* DeviceKeyStore.swift in Sources */,
+				C38000000000000000000E02 /* LockedStore.swift in Sources */,
+				C38000000000000000000F02 /* Mailbox.swift in Sources */,
+				C38000000000000000000802 /* DeviceGroup.swift in Sources */,
+				C38000000000000000000902 /* DeviceSync.swift in Sources */,
+				C38000000000000000000702 /* Meeting.swift in Sources */,
 				C390000000000000000000D2 /* WelcomeView.swift in Sources */,
 				37CCE29C5AC17F89D8D743A5 /* AppStore.swift in Sources */,
 				B0A2D0CAC4E0000000000001 /* BoardCache.swift in Sources */,
