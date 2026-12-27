@@ -31,7 +31,7 @@ test('mailbox: devices that are never awake together end up with the same board'
   const a = await LockedBoard.start(ana);
   const { welcome } = await a.add(ben.card);
   const line = '{"v":3,"id":"one","kind":"ticket.create","payload":{"title":"Surprise party"}}';
-  await a.send([line], { name: 'Ana' });
+  await a.send([line], { name: 'Ana Example' });
   const anas = client(box, ana);
   await anas.create([ana.card.sign, ben.card.sign]);
   await anas.put(a.packets);
@@ -41,7 +41,7 @@ test('mailbox: devices that are never awake together end up with the same board'
   const { packets, next } = await bens.get();
   const b = await LockedBoard.open({ device: ben, welcome, packets });
   assert.deepEqual([...b.changes.values()], [line]);
-  await b.send([line, '{"id":"two","kind":"x"}'], { name: 'Ben' });
+  await b.send([line, '{"id":"two","kind":"x"}'], { name: 'Ben Example' });
   await bens.put(b.packets);
 
   const later = await anas.get(next);
@@ -51,7 +51,8 @@ test('mailbox: devices that are never awake together end up with the same board'
 
   for (const file of readdirSync(box.folder)) {
     const stored = readFileSync(join(box.folder, file));
-    for (const word of ['Surprise', 'ticket', '"kind"', 'Ana', 'Ben', a.id ?? 'no id', ana.secret.sign]) {
+    // Three letters turn up by chance in this much locked data, so the names are longer.
+    for (const word of ['Surprise', 'ticket', '"kind"', 'Ana Example', 'Ben Example', a.id ?? 'no id', ana.secret.sign]) {
       assert.equal(stored.includes(word), false, `${file} holds ${word}`);
     }
   }
