@@ -3269,6 +3269,36 @@ export function buildProgram() {
   /* ---------- serve ---------- */
 
   program
+    .command('mailbox')
+    .description('Run a locked mailbox, where devices leave changes for each other. It cannot open them.')
+    .option('-p, --port <port>', 'port to listen on', '4330')
+    .option('--host <address>', 'address to listen on', '127.0.0.1')
+    .option('--file <path>', 'where to keep the locked changes', 'scope-mailbox.db')
+    .option('--limit-mb <n>', 'most one board may keep', '100')
+    .option('--total-mb <n>', 'most all boards may keep together', '1000')
+    .option('--proxy', 'trust the address passed on by the proxy in front of it')
+    .option('--address <url>', 'the https address devices use, so requests meant for other services are refused')
+    .action(async (opts) => {
+      const whole = (name, value) => {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 1) fail(`--${name} must be a whole number above 0.`, { code: 'INVALID_ARGUMENT' });
+        return n;
+      };
+      const mb = 1024 * 1024;
+      if (opts.address && !/^https:/.test(opts.address)) fail('--address must start with https://.', { code: 'INVALID_ARGUMENT' });
+      const publicHost = opts.address && URL.canParse(opts.address) && new URL(opts.address).host;
+      if (opts.address && !publicHost) fail('--address must be a web address.', { code: 'INVALID_ARGUMENT' });
+      const { startMailbox } = await import('./mailbox.js');
+      const server = await startMailbox({
+        file: opts.file, host: opts.host, port: whole('port', opts.port), proxy: !!opts.proxy,
+        publicHost, limit: whole('limit-mb', opts.limitMb) * mb, total: whole('total-mb', opts.totalMb) * mb,
+      });
+      console.log(`Mailbox ready at http://${opts.host}:${server.address().port}. Devices need an https address, see docs/mailbox.md.`);
+      const stop = () => { server.close(); server.closeAllConnections(); };
+      process.once('SIGINT', stop).once('SIGTERM', stop);
+    });
+
+  program
     .command('serve')
     .description(
       'Run the local web UI. Auto-attaches to a running hub if one exists; otherwise starts one and idles with a watchdog so the hub survives sibling process death.'

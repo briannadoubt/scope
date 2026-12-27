@@ -278,6 +278,21 @@ export async function startServer({
   // single-use short code + a rate limit.
   const pairing = createPairingContext();
 
+  // The locked mailbox knows no accounts and never sees a readable board, so it stays
+  // apart from the hub's own sign-in, parsing and logging.
+  let mailbox = null;
+  if (cloud && process.env.SCOPE_MAILBOX === '1') {
+    const { MailboxStore, mailboxRouter } = await import('./mailbox.js');
+    mailbox = new MailboxStore(join(primaryScopeDir, 'mailbox.db'), {
+      total: Number(process.env.SCOPE_MAILBOX_TOTAL_MB || 500) * 1024 * 1024,
+    });
+    app.use('/mailbox', mailboxRouter(mailbox, {
+      // Fly sets this itself. Without Fly, everyone shares one limit rather than choosing an address.
+      host: process.env.SCOPE_MAILBOX_HOST || undefined,
+      address: (req) => (process.env.FLY_APP_NAME && req.get('fly-client-ip')) || req.socket.remoteAddress,
+    }));
+  }
+
   app.use(express.json({ limit: '5mb' }));
 
   // POST /api/pair/begin — issue a fresh pairing code. Loopback only (so
@@ -1800,6 +1815,7 @@ export async function startServer({
     // otherwise an open /events stream (e.g. a bound peer's sync agent) keeps the
     // server from finishing close and hangs shutdown (SCP-232). Clients reconnect.
     try { server.closeAllConnections?.(); } catch {}
+    try { mailbox?.close(); } catch {}
     return origClose(cb);
   };
   return server;

@@ -225,5 +225,6 @@ This build writes event format 3, reads formats 1, 2, 3, and requires readers th
 - `scope devices revoked [options]` — List revoked device certificates (CRL).
 - `scope devices unrevoke [options] <serial>` — Remove a serial from the CRL (does NOT re-add to devices.json — the user has to re-pair).
 - `scope devices rename [options] <name> <newName>` — Rename a paired device (display name only; cert is unchanged).
+- `scope mailbox [options]` — Run a locked mailbox, where devices leave changes for each other. It cannot open them.
 - `scope serve [options]` — Run the local web UI. Auto-attaches to a running hub if one exists; otherwise starts one and idles with a watchdog so the hub survives sibling process death.
 - `scope preview [options]` — Run a per-pane proxy to the scope hub. Designed for Claude Code's `.claude/launch.json` — each preview pane runs `scope preview --port <unique>` so `preview_start` (which keys its registry by port) doesn't make panes stop each other. All proxies forward to the single shared hub.
