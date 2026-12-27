@@ -202,6 +202,7 @@ Raise the database to 512 MB, or the volumes past 1 GB, when either is more than
 | `SCOPE_TOKEN` | Fly secret | Bearer token clients use (interim, before multi-tenant auth is enabled). |
 | `SCOPE_JWT_SECRET` | Fly secret | HS256 signing key for session access tokens (≥16 chars; use 48+ hex). One of the three switches that enable multi-tenant auth. |
 | `SCOPE_GITHUB_CLIENT_ID` / `SCOPE_GITHUB_CLIENT_SECRET` / `SCOPE_GITHUB_REDIRECT` | Fly secret | GitHub OAuth app for human sign-in. Redirect = `https://<app>.fly.dev/auth/callback`. |
+| `SCOPE_SIGNUPS` | `fly.toml` | `open` (the default when unset) lets anyone with a GitHub account sign up. `invite`, as set in this repo's `fly.toml`, only lets in existing accounts and people with an invite link. On a new hub, set it to `open`, sign in once to create your account, then set it back. |
 | `FLY_API_TOKEN` | GitHub Actions secret | Lets `deploy.yml` run `fly deploy`. |
 | `HUB_DB_SSH_TOKEN`, `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | GitHub Actions secrets | Nightly backup. |
 | `HUB_OPS`, `BACKUP_BUCKET`, `BACKUP_ENDPOINT` | GitHub Actions variables | Turn on backups and alerts, and where backups go. |
