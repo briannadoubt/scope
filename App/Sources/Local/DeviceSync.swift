@@ -32,12 +32,13 @@ final class DeviceSync {
     struct Invitation: Codable, Equatable { let welcome: LockedBoard.Welcome, mailbox: MailboxPlace }
 
     enum Problem: LocalizedError {
-        case hasOtherDevices, notSyncing
+        case hasOtherDevices, notSyncing, unreadable
 
         var errorDescription: String? {
             switch self {
             case .hasOtherDevices: "This device already shares its boards with others. Stop syncing on it first, in Settings."
             case .notSyncing: "This device doesn't share its boards."
+            case .unreadable: "Scope couldn't open what it needs to sync one of your boards. Close Scope and open it again."
             }
         }
     }
@@ -48,6 +49,7 @@ final class DeviceSync {
     @ObservationIgnored weak var keeper: BoardKeeper?
     @ObservationIgnored private var group: DeviceGroup?
     @ObservationIgnored private var boards: [String: BoardSync] = [:]
+    @ObservationIgnored private var unreadable: Set<String> = []
     @ObservationIgnored private var mailboxes: [MailboxPlace: Mailbox] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var isBusy = false
@@ -75,7 +77,13 @@ final class DeviceSync {
             group = try DeviceGroup(openingIn: folder, secrets: secrets)
             guard let group else { return }
             for board in keeper?.boardsToSync ?? [] {
-                boards[board.id] = try? BoardSync(opening: board, as: group.device, in: localBoards.folder(of: board.id))
+                do {
+                    boards[board.id] = try BoardSync(opening: board, as: group.device, in: localBoards.folder(of: board.id))
+                } catch {
+                    // Joining it again would start its packet numbers over, and the others
+                    // would take this for a second device with the same keys.
+                    unreadable.insert(board.id)
+                }
             }
             status = .syncing
             listMembers()
@@ -144,7 +152,7 @@ final class DeviceSync {
 
     /// The boards stay. Only what ties them to other devices goes.
     private func reset() throws {
-        (group, boards, mailboxes) = (nil, [:], [:])
+        (group, boards, mailboxes, unreadable) = (nil, [:], [:], [])
         try DeviceGroup.forget(in: folder, secrets: secrets)
         for board in keeper?.boardsToSync ?? [] {
             let locked = BoardSync.lockedFolder(in: localBoards.folder(of: board.id))
@@ -155,19 +163,28 @@ final class DeviceSync {
     private func listMembers() {
         guard let group else { members = []; return }
         members = group.locked.members.map {
-            Member(id: $0, name: group.locked.names[$0] ?? "New device", isThisDevice: $0 == group.device.id)
+            Member(id: $0, name: $0 == group.device.id ? Device.name : group.locked.names[$0] ?? "New device", isThisDevice: $0 == group.device.id)
         }.sorted { ($0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.isThisDevice ? 0 : 1, $1.name, $1.id) }
     }
 
     // MARK: Boards
 
-    /// Deletes a board everywhere, and what its mailbox holds.
-    func delete(_ board: String) async throws {
-        guard let group, let sync = boards.removeValue(forKey: board) else { return }
+    /// Deletes a board on the other devices, and what its mailbox holds.
+    func delete(_ board: String) throws {
+        guard let group, let sync = boards[board] else { return }
         try group.deleteEverywhere(board)
+        group.leftovers.append(sync.store.mailbox)
+        boards[board] = nil
         wake()
-        try? await exchange(group)
-        try? await mailbox(sync.store).delete()
+    }
+
+    /// Where this device meets others, and where new boards leave their changes.
+    var mailboxAddress: URL? { group?.store.mailbox.address }
+
+    func renameThisDevice(_ name: String) {
+        Device.name = name
+        listMembers()
+        wake()
     }
 
     func mailboxAddress(of board: String) -> URL? { boards[board]?.store.mailbox.address }
@@ -194,6 +211,26 @@ final class DeviceSync {
                 await rest(upTo: went ? 60 : pause, listening: went)
             }
         }
+    }
+
+    /// Sends what was changed last, for as long as the system allows in the background.
+    func pause() {
+        #if os(macOS)
+        // An app without open windows goes on running on a Mac.
+        #else
+        guard loop != nil else { return }
+        stop()
+        guard isOn else { return }
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Send changes to your other devices") { hasExpired in
+            guard !hasExpired else { return }
+            let sent = DispatchSemaphore(value: 0)
+            Task { @MainActor in
+                await self.syncOnce()
+                sent.signal()
+            }
+            _ = sent.wait(timeout: .now() + 20)
+        }
+        #endif
     }
 
     func stop() {
@@ -238,9 +275,17 @@ final class DeviceSync {
             // Sharing a board or letting someone in is news for the group's mailbox.
             try settle()
             try await exchange(group)
+            // Only now that the others can know why it's gone.
+            for place in group.leftovers {
+                do { try await connect(place, group.device).delete() } catch let error as MailboxError {
+                    guard [.noMailbox, .deleted, .removed].contains(error) else { throw error }
+                }
+                group.leftovers.removeAll { $0 == place }
+            }
         } catch { problems.append(error) }
         listMembers()
         keeper?.boardsChanged()
+        if !unreadable.isEmpty { problems.append(Problem.unreadable) }
         if let first = problems.first(where: { !Self.isOffline($0) }) ?? problems.first {
             show(first)
             return false
@@ -271,7 +316,7 @@ final class DeviceSync {
         }
         var shares = group.shares
         var problem: Error?
-        for board in keeper.boardsToSync where shares[board.id] == nil && board.canBeShared {
+        for board in keeper.boardsToSync where shares[board.id] == nil && board.canBeShared && !unreadable.contains(board.id) {
             do {
                 let sync = try boards[board.id] ?? BoardSync(
                     sharing: board, as: group.device, mailbox: .new(at: group.store.mailbox.address), in: localBoards.folder(of: board.id)
@@ -281,7 +326,7 @@ final class DeviceSync {
             } catch { problem = error }
         }
         shares = group.shares
-        for (id, ways) in shares {
+        for (id, ways) in shares where !unreadable.contains(id) {
             // One board that can't be opened doesn't stop the others.
             do { try settle(id, ways, group, keeper) } catch { problem = error }
         }

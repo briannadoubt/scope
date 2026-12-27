@@ -4,7 +4,9 @@ import Foundation
 /// What a QR code says: a secret that works once, the public key of the device showing
 /// it, and where to meet. It never holds a board's key. `docs/your-devices.md` has the
 /// whole exchange.
-struct MeetingCode: Equatable, Sendable {
+struct MeetingCode: Equatable, Identifiable, Sendable {
+    var id: URL { url }
+
     enum Role: String, Sendable {
         /// The device showing the code has boards to share, or wants to be let in.
         case hasBoards = "share", wantsIn = "join"
@@ -28,7 +30,7 @@ struct MeetingCode: Equatable, Sendable {
         let fields = Dictionary(items.map { ($0.name, $0.value ?? "") }) { first, _ in first }
         guard let role = fields["r"].flatMap(Role.init), let secret = fields["s"].flatMap(Data.init(urlSafe:)), secret.count == 16,
               let key = fields["k"].flatMap(Data.init(urlSafe:)).flatMap({ try? P256.KeyAgreement.PublicKey(compressedRepresentation: $0) }),
-              let address = fields["m"].flatMap(MailboxPlace.address) else { return nil }
+              let address = fields["m"].map(MailboxPlace.address) ?? MailboxPlace.standard else { return nil }
         (self.role, self.secret, self.key, self.address) = (role, secret, key, address)
     }
 
@@ -42,8 +44,10 @@ struct MeetingCode: Equatable, Sendable {
         (url.scheme, url.host) = ("scope", "add-device")
         url.queryItems = [
             .init(name: "r", value: role.rawValue), .init(name: "s", value: secret.urlSafe),
-            .init(name: "k", value: key.compressedRepresentation.urlSafe), .init(name: "m", value: address.absoluteString),
+            .init(name: "k", value: key.compressedRepresentation.urlSafe),
         ]
+        // Left out when it's the usual one, which makes the code simpler to scan.
+        if address != MailboxPlace.standard { url.queryItems!.append(.init(name: "m", value: address.absoluteString)) }
         return url.url!
     }
 }
@@ -99,9 +103,28 @@ final class Meeting {
 
     private init(_ code: MeetingCode, side: String, mine: P256.KeyAgreement.PrivateKey, at place: MeetingPlace) {
         (self.code, self.side, self.mine, self.place) = (code, side, mine, place)
-        let made = Self.derive(SymmetricKey(data: code.secret), salt: Data(), "scope meeting v1", 64)
-        id = made.prefix(32).hex
-        noteKey = SymmetricKey(data: made.suffix(32))
+        (id, noteKey) = Self.place(for: code.secret)
+    }
+
+    /// Where to meet, and what locks the notes there.
+    static func place(for secret: Data) -> (id: String, key: SymmetricKey) {
+        let made = derive(SymmetricKey(data: secret), salt: Data(), "scope meeting v1", 64)
+        return (made.prefix(32).hex, SymmetricKey(data: made.suffix(32)))
+    }
+
+    /// What both devices work out by themselves: a key for each direction, and the emoji.
+    static func agree(
+        _ mine: P256.KeyAgreement.PrivateKey, with theirs: P256.KeyAgreement.PublicKey, isShowing: Bool, shownNonce: Data, scannedNonce: Data
+    ) throws -> (shower: SymmetricKey, scanner: SymmetricKey, emoji: [String]) {
+        let (own, other) = (mine.publicKey.compressedRepresentation, theirs.compressedRepresentation)
+        let (shown, scanned) = isShowing ? (own, other) : (other, own)
+        let everything = Data(SHA256.hash(data: Data("scope meeting so far v1\0".utf8) + shown + scanned + scannedNonce + shownNonce))
+        let shared = try mine.sharedSecretFromKeyAgreement(with: theirs).withUnsafeBytes { SymmetricKey(data: $0) }
+        let made = derive(shared, salt: everything, "scope meeting keys v1", 69)
+        return (
+            SymmetricKey(data: made.prefix(32)), SymmetricKey(data: made.dropFirst(32).prefix(32)),
+            made.suffix(5).map { pictures[Int($0 & 63)] }
+        )
     }
 
     /// For the device that shows the code.
@@ -138,13 +161,9 @@ final class Meeting {
             try await leave(Note(from: side, step: 3, nonce: nonce, key: own))
             (theirs, shownNonce, scannedNonce) = (code.key, other, nonce)
         }
-        let (shown, scanned) = side == "a" ? (own, theirs.compressedRepresentation) : (theirs.compressedRepresentation, own)
-        let everything = Data(SHA256.hash(data: Data("scope meeting so far v1\0".utf8) + shown + scanned + scannedNonce + shownNonce))
-        let shared = try mine.sharedSecretFromKeyAgreement(with: theirs).withUnsafeBytes { SymmetricKey(data: $0) }
-        let made = Self.derive(shared, salt: everything, "scope meeting keys v1", 69)
-        let (a, b) = (SymmetricKey(data: made.prefix(32)), SymmetricKey(data: made.dropFirst(32).prefix(32)))
-        (sending, receiving) = side == "a" ? (a, b) : (b, a)
-        emoji = made.suffix(5).map { Self.pictures[Int($0 & 63)] }
+        let made = try Self.agree(mine, with: theirs, isShowing: side == "a", shownNonce: shownNonce, scannedNonce: scannedNonce)
+        (sending, receiving) = side == "a" ? (made.shower, made.scanner) : (made.scanner, made.shower)
+        emoji = made.emoji
     }
 
     /// Asks to be let in, and waits until the person agrees on the other device.
@@ -215,7 +234,7 @@ final class Meeting {
         return value
     }
 
-    private static func promise(_ key: Data, _ nonce: Data) -> Data {
+    static func promise(_ key: Data, _ nonce: Data) -> Data {
         Data(SHA256.hash(data: Data("scope meeting promise v1\0".utf8) + key + nonce))
     }
 
@@ -253,8 +272,10 @@ struct WebMeetingPlace: MeetingPlace {
 
     private func ask(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: request)
-        guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-            throw MailboxError.unavailable("meeting")
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            // Two devices leave five notes, and there is room for one more.
+            throw status == 409 ? Meeting.Problem.twoAnswers : MailboxError.unavailable("meeting")
         }
         return data
     }

@@ -123,6 +123,16 @@ final class DeviceGroup {
         if locked.names[device.id] != Device.name { try write(Line(kind: "device.here", board: "")) }
     }
 
+    // MARK: Mailboxes to delete
+
+    private var leftoversFile: URL { folder.appending(path: "leftovers.json") }
+
+    /// Mailboxes of deleted boards that couldn't be deleted yet.
+    var leftovers: [MailboxPlace] {
+        get { (try? JSONDecoder().decode([MailboxPlace].self, from: Data(contentsOf: leftoversFile))) ?? [] }
+        set { try? JSONEncoder().encode(newValue).write(to: leftoversFile, options: .atomic) }
+    }
+
     private func write(_ line: Line) throws { try send([try JSONEncoder().encode(line)]) }
 
     /// Also hands out keys and passes on what a removed device wrote, where that is needed.

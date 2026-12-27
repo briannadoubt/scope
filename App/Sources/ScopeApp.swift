@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct ScopeApp: App {
     @State private var store = Self.openStore()
+    @Environment(\.scenePhase) private var phase
     #if os(iOS)
     private let watch = WatchLink()
     #endif
@@ -18,6 +19,13 @@ struct ScopeApp: App {
                     #endif
                     if await applyUITestEnvironmentIfNeeded() == false {
                         await store.restoreSavedConnection()
+                    }
+                }
+                .onChange(of: phase, initial: true) { _, phase in
+                    switch phase {
+                    case .active: store.devices.start()
+                    case .background: store.devices.pause()
+                    default: break
                     }
                 }
                 #if os(macOS)

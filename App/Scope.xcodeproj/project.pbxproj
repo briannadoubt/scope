@@ -92,6 +92,12 @@
 		C38000000000000000000903 /* DeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000901 /* DeviceSync.swift */; };
 		C38000000000000000000703 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000701 /* Meeting.swift */; };
 		C390000000000000000000D2 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000D1 /* WelcomeView.swift */; };
+		C3800000000000000000A402 /* QRCodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A401 /* QRCodeView.swift */; };
+		C3800000000000000000A502 /* CodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A501 /* CodeScanner.swift */; };
+		C3800000000000000000A302 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A301 /* AddDeviceView.swift */; };
+		C3800000000000000000A202 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A201 /* DevicesView.swift */; };
+		C3800000000000000000A102 /* Owner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000A101 /* Owner.swift */; };
+		C3800000000000000000AC02 /* AddingDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3800000000000000000AC01 /* AddingDevice.swift */; };
 		C390000000000000000000E2 /* LocalBoardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C390000000000000000000E1 /* LocalBoardTests.swift */; };
 		C391000000000000000000E2 /* BoardSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C391000000000000000000E1 /* BoardSyncTests.swift */; };
 		C38000000000000000000602 /* DeviceSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38000000000000000000601 /* DeviceSyncTests.swift */; };
@@ -189,6 +195,12 @@
 		C38000000000000000000901 /* DeviceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSync.swift; sourceTree = "<group>"; };
 		C38000000000000000000701 /* Meeting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Meeting.swift; sourceTree = "<group>"; };
 		C390000000000000000000D1 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
+		C3800000000000000000A401 /* QRCodeView.swift */ = {isa = PBXFileReference; name = QRCodeView.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/QRCodeView.swift"; sourceTree = "<group>"; };
+		C3800000000000000000A501 /* CodeScanner.swift */ = {isa = PBXFileReference; name = CodeScanner.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/CodeScanner.swift"; sourceTree = "<group>"; };
+		C3800000000000000000A301 /* AddDeviceView.swift */ = {isa = PBXFileReference; name = AddDeviceView.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/AddDeviceView.swift"; sourceTree = "<group>"; };
+		C3800000000000000000A201 /* DevicesView.swift */ = {isa = PBXFileReference; name = DevicesView.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/DevicesView.swift"; sourceTree = "<group>"; };
+		C3800000000000000000A101 /* Owner.swift */ = {isa = PBXFileReference; name = Owner.swift; lastKnownFileType = sourcecode.swift; path = "../Devices/Owner.swift"; sourceTree = "<group>"; };
+		C3800000000000000000AC01 /* AddingDevice.swift */ = {isa = PBXFileReference; name = AddingDevice.swift; lastKnownFileType = sourcecode.swift; path = "../../Store/AddingDevice.swift"; sourceTree = "<group>"; };
 		C390000000000000000000E1 /* LocalBoardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBoardTests.swift; sourceTree = "<group>"; };
 		C391000000000000000000E1 /* BoardSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardSyncTests.swift; sourceTree = "<group>"; };
 		C38000000000000000000601 /* DeviceSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSyncTests.swift; sourceTree = "<group>"; };
@@ -267,6 +279,12 @@
 			isa = PBXGroup;
 			children = (
 				C390000000000000000000D1 /* WelcomeView.swift */,
+				C3800000000000000000A401 /* QRCodeView.swift */,
+				C3800000000000000000A501 /* CodeScanner.swift */,
+				C3800000000000000000A301 /* AddDeviceView.swift */,
+				C3800000000000000000A201 /* DevicesView.swift */,
+				C3800000000000000000A101 /* Owner.swift */,
+				C3800000000000000000AC01 /* AddingDevice.swift */,
 				670655EEAFAD4158DE13176A /* ConnectionView.swift */,
 				76823E0A4BE12F0D76D83B39 /* HubRowView.swift */,
 			);
@@ -619,6 +637,12 @@
 				C38000000000000000000902 /* DeviceSync.swift in Sources */,
 				C38000000000000000000702 /* Meeting.swift in Sources */,
 				C390000000000000000000D2 /* WelcomeView.swift in Sources */,
+				C3800000000000000000A402 /* QRCodeView.swift in Sources */,
+				C3800000000000000000A502 /* CodeScanner.swift in Sources */,
+				C3800000000000000000A302 /* AddDeviceView.swift in Sources */,
+				C3800000000000000000A202 /* DevicesView.swift in Sources */,
+				C3800000000000000000A102 /* Owner.swift in Sources */,
+				C3800000000000000000AC02 /* AddingDevice.swift in Sources */,
 				37CCE29C5AC17F89D8D743A5 /* AppStore.swift in Sources */,
 				B0A2D0CAC4E0000000000001 /* BoardCache.swift in Sources */,
 				95C06DA60F09FF53F8799BD1 /* BoardEmptyStateView.swift in Sources */,

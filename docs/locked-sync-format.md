@@ -3,13 +3,16 @@
 How a board's changes are locked before they leave a device, and who can open them.
 The JavaScript (`src/locked-board.js`) and Swift (`App/Sources/Local/LockedBoard.swift`)
 versions follow this and are checked by the same files in `test/locked-sync/`.
-Nothing sends packets yet, and nobody outside the project has reviewed this.
+The app sends them through a [mailbox](mailbox.md), to the devices on
+[the person's list](your-devices.md). Nobody outside the project has reviewed this.
 
 ## Parts
 
 - **Device.** Two P-256 key pairs, one to sign and one to receive keys. The private
-  halves never leave the device. A device uses different ones for each board, so
-  boards can't be linked, and a board that was deleted can be added again.
+  halves never leave the device. It uses the same ones for all its boards, so a
+  mailbox that holds several can tell they belong to the same person. A device that lost
+  a board's packets has to fetch its own before it sends, and one that was removed or
+  restored from a backup gets new keys.
 - **Key.** 32 random bytes that lock packets. A board has a *first key*, and gets a
   new key whenever a device is removed. Keys belong to one board.
 - **Packet.** Some changes, or news about devices and keys, signed by one device and

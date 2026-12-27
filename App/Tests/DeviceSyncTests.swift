@@ -1,4 +1,7 @@
+import CoreImage
+import CryptoKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Scope
 
@@ -282,7 +285,7 @@ struct DeviceSyncTests {
         _ = try ana.start("Garden")
         try await pair(ana, ben)
         await turns(ana, ben)
-        try await ana.sync.delete(kitchen.id)
+        try ana.sync.delete(kitchen.id)
         ana.boardWasDeleted(kitchen.id)
         await turns(ben, ana)
         #expect(ben.names == ["Garden"] && ana.names == ["Garden"])
@@ -318,6 +321,27 @@ struct DeviceSyncTests {
         try await pair(ana, ben)
         await turns(ana, ben)
         #expect(ana.titles("Kitchen") == ["Only here"] && ana.boardsToSync.count == 1)
+    }
+
+    /// Joining the board again would use packet numbers twice.
+    @Test func aBoardWhosePacketsCantBeReadWaits() async throws {
+        let ana = Phone(server), ben = Phone(server)
+        let kitchen = try ana.start("Kitchen")
+        try await pair(ana, ben)
+        await turns(ana, ben)
+        try ben.add("One", to: "Kitchen")
+        await turns(ben, ana)
+        let folder = BoardSync.lockedFolder(in: ben.boards.folder(of: kitchen.id))
+        let packet = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "packet" })
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: packet.path)
+        ben.reopen()
+        try ben.add("Two", to: "Kitchen")
+        await turns(ben, ana)
+        #expect(ben.sync.status == .problem(DeviceSync.Problem.unreadable.localizedDescription))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: packet.path)
+        ben.reopen()
+        await turns(ben, ana)
+        #expect(ana.titles("Kitchen") == ["One", "Two"] && ben.sync.status == .upToDate)
     }
 
     @Test func leavingKeepsTheBoardsHere() async throws {
@@ -463,6 +487,100 @@ struct MeetingTests {
         await right.leave(try #require(await left.meetings[id]?[1]), in: id)
         try await two
         #expect(shower.emoji != scanner.emoji)
+    }
+
+    /// The whole way, as the screens go through it.
+    @Test(arguments: [true, false]) func addingThroughTheScreens(theOneWithBoardsShows: Bool) async throws {
+        let ana = DeviceSyncTests.Phone(place), ben = DeviceSyncTests.Phone(place), place = place
+        _ = try ana.start("Kitchen")
+        var checks = 0
+        let host = AddingDevice(letsIn: true, sync: ana.sync, checkOwner: { checks += 1 }, place: { _ in place })
+        // Whoever scans learns from the code which side it is on.
+        let guest = AddingDevice(letsIn: theOneWithBoardsShows, sync: ben.sync, checkOwner: { checks += 10 }, place: { _ in place })
+        if !theOneWithBoardsShows { #expect(!guest.letsIn) }
+        let (shower, scanner) = theOneWithBoardsShows ? (host, guest) : (guest, host)
+        shower.show()
+        let code = try await until { if case .showing(let code) = shower.step { code } else { nil } }
+        scanner.answer(code)
+        let shown = try await until { if case .comparing(let emoji, _?) = host.step { emoji } else { nil } }
+        #expect(guest.step == .comparing(emoji: shown, asking: nil))
+        #expect(ben.sync.status == .off, "nothing is shared before the person agrees")
+        host.letIn()
+        _ = try await until { guest.step == .done(name: nil) ? true : nil }
+        #expect(host.step == .done(name: Device.name) && checks == 1)
+        for _ in 0..<2 { await ana.sync.syncOnce(); await ben.sync.syncOnce() }
+        #expect(ben.names == ["Kitchen"])
+    }
+
+    @Test func closingTheScreenTurnsTheOtherDeviceAway() async throws {
+        let ana = DeviceSyncTests.Phone(place), ben = DeviceSyncTests.Phone(place), place = place
+        let host = AddingDevice(letsIn: true, sync: ana.sync, checkOwner: {}, place: { _ in place })
+        let guest = AddingDevice(letsIn: false, sync: ben.sync, checkOwner: {}, place: { _ in place })
+        host.show()
+        guest.answer(try await until { if case .showing(let code) = host.step { code } else { nil } })
+        _ = try await until { if case .comparing(_, _?) = host.step { true } else { nil } }
+        host.stop()
+        #expect(try await until { if case .failed(let text) = guest.step { text } else { nil } } == "The other device said no.")
+        #expect(ana.sync.members.count == 1 && ben.sync.status == .off)
+    }
+
+    @Test func withoutTheOwnerNoCodeIsShown() async throws {
+        let ana = DeviceSyncTests.Phone(place)
+        let host = AddingDevice(letsIn: true, sync: ana.sync, checkOwner: { throw CancellationError() }, place: { [place] _ in place })
+        host.show()
+        _ = try await until { if case .failed = host.step { true } else { nil } }
+        #expect(ana.sync.status == .off)
+    }
+
+    private func until<Value>(_ ready: () -> Value?) async throws -> Value {
+        for _ in 0..<400 {
+            if let value = ready() { return value }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try #require(ready())
+    }
+
+    /// What a camera sees, read the way cameras do.
+    @Test(arguments: ColorScheme.allCases) func theCodeScans(scheme: ColorScheme) throws {
+        for address in [address, try #require(MailboxPlace.address(from: "https://a-rather-long-name.mailbox.example.com:8443/scope/mailbox"))] {
+            let (_, code) = Meeting.showing(.hasBoards, address: address, at: place)
+            for width in [160.0, 300, 600] {
+                let view = QRCodeView(code: try #require(QRCode(code.url.absoluteString))).frame(width: width)
+                    .padding(20).background(scheme == .dark ? .black : .white).environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let image = CIImage(cgImage: try #require(renderer.cgImage))
+                let reader = try #require(CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+                let found = reader.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+                #expect(found.first.flatMap(MeetingCode.init(text:)) == code, "\(scheme) \(width)")
+            }
+        }
+    }
+
+    /// Worked out by a script that shares no code with the app.
+    @Test func theSharedExampleComesOutTheSame() throws {
+        struct Side: Decodable { let privateKey: Data, key: Data, nonce: Data }
+        struct Example: Decodable {
+            let code: String, secret: Data, a: Side, b: Side, meeting: String, noteKey: Data, commit: Data, fromA: Data, fromB: Data
+            let emoji: [String]
+        }
+        let file = try #require(Bundle(for: TestSecrets.self).url(forResource: "example", withExtension: "json", subdirectory: "locked-sync/meeting"))
+        let example = try JSONDecoder().decode(Example.self, from: Data(contentsOf: file))
+        let code = try #require(MeetingCode(text: example.code))
+        #expect(code.secret == example.secret && code.key.compressedRepresentation == example.a.key && code.role == .hasBoards)
+        #expect(code.url.absoluteString == example.code)
+        let place = Meeting.place(for: example.secret)
+        #expect(place.id == example.meeting && place.key == SymmetricKey(data: example.noteKey))
+        #expect(Meeting.promise(example.b.key, example.b.nonce) == example.commit)
+        for (mine, theirs, isShowing) in [(example.a, example.b, true), (example.b, example.a, false)] {
+            let made = try Meeting.agree(
+                P256.KeyAgreement.PrivateKey(rawRepresentation: mine.privateKey),
+                with: P256.KeyAgreement.PublicKey(compressedRepresentation: theirs.key),
+                isShowing: isShowing, shownNonce: example.a.nonce, scannedNonce: example.b.nonce
+            )
+            #expect(made.shower == SymmetricKey(data: example.fromA) && made.scanner == SymmetricKey(data: example.fromB))
+            #expect(made.emoji == example.emoji)
+        }
     }
 
     @Test func codesThatAreNotOursAreIgnored() {

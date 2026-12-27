@@ -7,7 +7,12 @@ struct MailboxPlace: Codable, Hashable, Sendable {
     let id: String
 
     /// Bri's. It can't open anything it holds, and anyone can run their own.
-    static let standard = URL(string: "https://scope-hub.fly.dev/mailbox")!
+    static let standard: URL = {
+        #if DEBUG
+        if let test = ProcessInfo.processInfo.environment["UITEST_MAILBOX"].flatMap(address) { return test }
+        #endif
+        return URL(string: "https://scope-hub.fly.dev/mailbox")!
+    }()
 
     static func new(at address: URL = standard) -> MailboxPlace {
         MailboxPlace(address: address, id: Data(SymmetricKey(size: .bits256)).hex)

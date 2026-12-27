@@ -1,0 +1,27 @@
+{
+  "about": "Made by scripts/make-meeting-example.mjs. See docs/your-devices.md. These keys are only for tests.",
+  "code": "scope://add-device?r=share&s=hxik2LCcc3EyAGFms9H7iQ&k=A53XqG9sYIZVm6FxUJKBtA381gJkNHe318mhvJoZ2iEu",
+  "secret": "hxik2LCcc3EyAGFms9H7iQ==",
+  "a": {
+    "privateKey": "GPV/GWVHhk9jXkXZVNWAnjaL3sgdTEuYpZy8aU9AB0I=",
+    "key": "A53XqG9sYIZVm6FxUJKBtA381gJkNHe318mhvJoZ2iEu",
+    "nonce": "q1nuf8XFFgyXrWyiXQLi/A=="
+  },
+  "b": {
+    "privateKey": "SULdXJPRa8XZMFIIP3oqFNP4g87IhaQbvVA7eCpIUQ4=",
+    "key": "A8P1SN7RM6sOCnrV6L5KFRrjpuncrfcFxyUkDUgmKWRA",
+    "nonce": "DyaHenMoc0kNn+jo0p6BFQ=="
+  },
+  "meeting": "e2cf8824f1e9a175dd86f00e14f1495c962018609eb432808426235522d300e2",
+  "noteKey": "j85iahLg6dTlvQxcn+/uGft6LWr4XCT/qY97fFxq4Gk=",
+  "commit": "iBZ3FD7NuT88JlLSsoIc7l8lDzVIm3NqKJZrcSR7Z8A=",
+  "fromA": "ByReGuK9NdYOgDWobYY1rrzNgQke+D1Cb474aufVZ3k=",
+  "fromB": "AsjktE1cv73+3fCGGj4YQINQFXwW+blrD6w3CRL+rv4=",
+  "emoji": [
+    "🎸",
+    "⚓️",
+    "👍",
+    "🐱",
+    "🕯️"
+  ]
+}
