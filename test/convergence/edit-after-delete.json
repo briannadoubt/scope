@@ -120,6 +120,7 @@
           "x",
           "y"
         ],
+        "parent": null,
         "comments": [],
         "held_by": null
       }

@@ -58,7 +58,7 @@ function boardOf(db, now) {
   return {
     tickets: tickets.map((t) => ({
       id: t.id, former_id: t.former_id ?? null, title: t.title, status: t.status, priority: t.priority, labels: t.labels,
-      comments: listComments(db, t.id).map((c) => c.body), held_by: activeLease(db, t.id, new Date(now))?.agent ?? null,
+      parent: t.parent_id ?? null, comments: listComments(db, t.id).map((c) => c.body), held_by: activeLease(db, t.id, new Date(now))?.agent ?? null,
     })),
     relations: db.prepare('SELECT from_ticket_id AS a, type, to_ticket_id AS b FROM ticket_relations').all()
       .map((r) => [r.a, r.type, r.b]).sort(byText),
@@ -100,7 +100,7 @@ test('the hosted database builds the same boards in any order', { skip }, async 
       const board = {
         tickets: state.tickets.sort((a, b) => a.number - b.number).map((t) => ({
           id: t.id, title: t.title, status: t.status, priority: t.priority, labels: t.labels,
-          comments: state.comments.filter((c) => c.ticket_id === t.id).map((c) => c.body),
+          parent: t.parent_id ?? null, comments: state.comments.filter((c) => c.ticket_id === t.id).map((c) => c.body),
         })),
         relations: state.relations.map((r) => [r.from_ticket_id, r.type, r.to_ticket_id]).sort(byText),
       };

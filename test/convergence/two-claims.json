@@ -156,6 +156,7 @@
         "status": "todo",
         "priority": "medium",
         "labels": [],
+        "parent": null,
         "comments": [],
         "held_by": "ana-agent"
       },
@@ -166,6 +167,7 @@
         "status": "todo",
         "priority": "medium",
         "labels": [],
+        "parent": null,
         "comments": [],
         "held_by": "ben-agent"
       }

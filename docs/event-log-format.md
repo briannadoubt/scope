@@ -122,6 +122,9 @@ that matter: agents see a conflict instead of silently mistaking LWW for intent.
 `test/convergence/*.json` holds small logs and the exact board each must produce.
 Every implementation of replay has to pass them with the events in any order.
 
+Deleting a ticket takes its comments and links with it. Tickets inside a deleted epic
+stay on the board, in no epic.
+
 ## Two claims on one ticket
 
 Agents on two computers that are apart can both claim a ticket. After a sync, the
