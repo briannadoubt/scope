@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -130,6 +131,10 @@ private fun IconText(icon: ImageVector, text: String) {
     Text(text)
 }
 
+/** So that a whole square is on screen under the title, also on a phone on its side. */
+@Composable
+private fun fittingSize() = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height.toDp() - 150.dp).coerceAtLeast(160.dp) }
+
 private const val HOW_TO_ADD = "On the device that has your boards, open Scope’s settings and choose Add a device."
 
 @Composable
@@ -139,7 +144,7 @@ private fun ShowStep(code: MeetingCode, adding: AddingDevice) {
         delay(5 * 60 * 1000)
         hasExpired = true
     }
-    Box(Modifier.widthIn(max = 320.dp), Alignment.Center) {
+    Box(Modifier.widthIn(max = 320.dp).widthIn(max = fittingSize()), Alignment.Center) {
         QrCodeView(remember(code) { QrCode(code.link) }, Modifier.fillMaxWidth().alpha(if (hasExpired) 0.15f else 1f))
         if (hasExpired) Button(adding::show) { Text("Show a new code") }
     }
@@ -192,7 +197,7 @@ private fun NoCamera(code: MeetingCode, onFound: (MeetingCode) -> Unit) {
 
 @Composable
 private fun ScanStep(adding: AddingDevice) {
-    CodeScanner(Modifier.widthIn(max = 360.dp).fillMaxWidth(), adding::answer)
+    CodeScanner(Modifier.widthIn(max = 360.dp).widthIn(max = fittingSize()).fillMaxWidth(), adding::answer)
     Words(
         "Point the camera at the code",
         if (adding.letsIn) "On the new device, open Scope and choose “I have Scope on another device”." else HOW_TO_ADD,

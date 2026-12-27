@@ -18,8 +18,8 @@ Tests:
 ./gradlew :app:testDebugUnitTest :app:lintDebug
 ```
 
-`DeviceTest` checks the Android Keystore, Android's own cryptography and network discovery, so it needs an
-emulator or device. CI doesn't run it:
+`DeviceTest` checks the Android Keystore, Android's own cryptography, network discovery and
+whether the QR code can be read as it is drawn, so it needs an emulator or device. CI doesn't run it:
 
 ```bash
 ./gradlew :app:connectedDebugAndroidTest
@@ -36,6 +36,17 @@ node "$REPO/bin/scope.js" init
 node "$REPO/bin/scope.js" serve -p 4700 --no-open
 ```
 
+To try sharing boards without the public mailbox, start your own and build the app with
+its address. `adb reverse` lets an emulator or phone reach it as `localhost`:
+
+```bash
+node ../bin/scope.js mailbox --port 4330 --file "$(mktemp -d)/mailbox.db"
+adb reverse tcp:4330 tcp:4330
+./gradlew :app:installDebug -PscopeMailbox=http://localhost:4330
+```
+
+With `SCOPE_MAILBOX=http://localhost:4330` set, the unit tests also run against it.
+
 Release builds are unsigned. Keep signing keys and passwords out of this
 repository; it is public.
 
@@ -44,9 +55,9 @@ repository; it is public.
 | Folder | What it holds |
 |---|---|
 | `model/` | The hub's JSON |
-| `local/` | Boards kept on this device, and locking their changes for other devices. No screen sends them yet |
+| `local/` | Boards kept on this device, locking their changes, and sharing them with the person's other devices ([how](../docs/your-devices.md)) |
 | `net/` | HTTP, live updates (SSE), certificate rule, discovery, pairing |
-| `store/` | `AppStore` (what the screens show), work that outlives a screen (`Task`), saved connection, offline copy |
+| `store/` | `AppStore` (what the screens show), work that outlives a screen (`Task`, `AddingDevice`), saved connection, offline copy |
 | `ui/` | Compose screens |
 
 ## Certificates
@@ -68,7 +79,11 @@ repository; it is public.
 | Feature | Status |
 |---|---|
 | Start, rename and delete boards kept on this device, next to the hub's | Seen |
-| Lock changes for other devices and merge theirs | Tested against packets made by the command line and the iOS app. Not in any screen yet |
+| Add a device with a QR code, by scanning, link or copying, in both directions | Seen, with the iOS app's code on the other side and a local mailbox |
+| Every board on every device, edits, deleting, removing a device, stopping | Seen, with the iOS app's code on the other side and a local mailbox |
+| Screen lock before adding or removing a device | Seen, with a PIN |
+| Own mailbox for a board | Seen |
+| Recovery code | Not yet. A code made on another device isn't listed as a device |
 | Connect with a hub address and API key | Seen |
 | Find hubs on the local network (`_scope._tcp`) | Seen, with an announcement made inside the emulator |
 | Pair with a 6-digit code and client certificate | Seen, including a wrong code, a revoked device, a connection that fails after pairing, and a hub with a new authority |
@@ -86,7 +101,7 @@ repository; it is public.
 | No editing for viewers | Seen, with a stand-in for the viewer role |
 | Phone, foldable (open, half open, closed) and tablet, light and dark | Seen |
 
-Not checked: a physical device, the real hosted hub, and discovery of a hub
+Not checked: a physical device and its camera, the real hosted hub, and discovery of a hub
 on another computer, which an emulator's network can't reach. Retrying a failed
 lookup on Android 13 and older has a unit test only.
 
@@ -102,6 +117,7 @@ lookup on Android 13 and older has a unit test only.
 - The graph asks an online hub for links slowly enough to stay under its request
   limit, so a change to a link can take a minute or more to show there.
 - History shows an error when it can't load.
+- Boards are synced while the app is on screen and once more when you leave it.
 - A ticket opens beside the board when there is room.
 - Pictures in Markdown show their text only, so reading a ticket doesn't contact
   other servers. Mermaid diagrams do load Mermaid from a public CDN, as on iOS.

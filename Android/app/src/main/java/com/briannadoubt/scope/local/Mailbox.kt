@@ -1,5 +1,6 @@
 package com.briannadoubt.scope.local
 
+import com.briannadoubt.scope.BuildConfig
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -28,7 +29,7 @@ data class MailboxPlace(val address: String, val id: String) {
 
     companion object {
         /** Bri's. It can't open anything it holds, and anyone can run their own. */
-        const val STANDARD = "https://scope-hub.fly.dev/mailbox"
+        const val STANDARD = BuildConfig.MAILBOX
 
         fun new(address: String = STANDARD) = MailboxPlace(address, randomBytes(32).toHexString())
 

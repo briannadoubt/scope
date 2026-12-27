@@ -47,7 +47,6 @@ class ScopeViewModel(application: Application) : AndroidViewModel(application) {
             // The keys never leave this device, and packet numbers must not be used twice.
             folder = context.noBackupFilesDir.resolve("devices"),
             secrets = KeystoreDeviceKeys(context.noBackupFilesDir.resolve("device-keys")),
-            usualAddress = BuildConfig.MAILBOX,
         ),
         settings = preferences,
         background = viewModelScope,
