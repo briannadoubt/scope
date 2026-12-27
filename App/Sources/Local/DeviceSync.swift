@@ -436,11 +436,17 @@ final class DeviceSync {
             tasks.addTask { await self.untilWoken() }
             for (mailbox, known) in waits {
                 tasks.addTask {
-                    while !Task.isCancelled, let page = try? await mailbox.packets(after: known.next, wait: true) {
-                        if !page.packets.isEmpty || page.made != known.made { return }
-                        // A mailbox with too many waiting answers at once.
-                        try? await Task.sleep(for: .seconds(2))
-                    }
+                    do {
+                        while !Task.isCancelled {
+                            let page = try await mailbox.packets(after: known.next, wait: true)
+                            if !page.packets.isEmpty || page.made != known.made { return }
+                            // A mailbox with too many waiting answers at once.
+                            try await Task.sleep(for: .seconds(2))
+                        }
+                    } catch MailboxError.removed, MailboxError.deleted, MailboxError.noMailbox {
+                        // That is news too.
+                        return
+                    } catch {}
                     try? await Task.sleep(for: .seconds(seconds))
                 }
             }

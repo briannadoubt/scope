@@ -386,6 +386,21 @@ struct DeviceSyncTests {
         #expect(ben.titles("Kitchen") == ["One", "Two"])
     }
 
+    @Test func aRemovedDeviceThatIsAwakeFindsOutSoon() async throws {
+        let ana = Phone(server), ben = Phone(server)
+        _ = try ana.start("Kitchen")
+        try await pair(ana, ben)
+        await turns(ana, ben)
+        ben.sync.start()
+        defer { ben.sync.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(ben.sync.status == .upToDate)
+        try ana.sync.remove(try #require(ana.sync.members.first { !$0.isThisDevice }).id)
+        await turns(ana)
+        for _ in 0..<500 where ben.sync.status != .removed { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(ben.sync.status == .removed)
+    }
+
     /// Against a real mailbox: `scope mailbox`, with `TEST_RUNNER_SCOPE_MAILBOX` set to its address.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SCOPE_MAILBOX"] != nil))
     func theRealMailboxWorks() async throws {
