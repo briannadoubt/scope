@@ -37,6 +37,8 @@ primary_region = "iad"     # <-- pick the region closest to collaborators
   # may use it. The total keeps it from filling the 1 GB volume.
   SCOPE_MAILBOX = "1"
   SCOPE_MAILBOX_TOTAL_MB = "500"
+  # The name devices know it by. Change it for your own hub, or their requests are refused.
+  SCOPE_MAILBOX_HOST = "scope-hub.fly.dev"
   # SCOPE_PG_URL / DATABASE_URL and SCOPE_TOKEN are secrets, set via
   # `fly secrets set` — never commit them here.
 

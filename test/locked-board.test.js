@@ -448,6 +448,15 @@ test('a big board is sent in pieces, each change exactly as it was written', asy
   assert.equal(ben.board.changes.get('odd'), odd);
 });
 
+test('a change too big for a mailbox does not hold up the others', async () => {
+  const a = await LockedBoard.start(Device.make());
+  const huge = JSON.stringify({ id: 'huge', kind: 'x'.repeat(1024 * 1024) });
+  const lines = [huge, '{"id":"good","kind":"x"}'];
+  await a.send(lines, { name: 'Ana' });
+  assert.deepEqual([...a.changes.keys()], ['good']);
+  assert.deepEqual(await a.send(lines, { name: 'Ana' }), []);
+});
+
 test('edits made apart give the same board on both devices, with both in the history', async () => {
   const ana = await phone('Ana');
   const ben = await phone('Ben', ana);

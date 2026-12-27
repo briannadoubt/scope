@@ -7,6 +7,8 @@ final class AppStore {
     @ObservationIgnored private let cache: BoardCache
     @ObservationIgnored private let localBoards: LocalBoards
     @ObservationIgnored private let settings: UserDefaults
+    /// Keeps the boards on this device the same as on the person's others.
+    let devices: DeviceSync
 
     /// Told about the saved hub, or `nil` once it is forgotten, so the iPhone can
     /// pass it to Apple Watch.
@@ -17,7 +19,7 @@ final class AppStore {
     /// The hub's boards.
     var workspaces: [Workspace] = []
     /// The boards kept on this device, by name.
-    private var boardsHere: [LocalBoard] = []
+    fileprivate var boardsHere: [LocalBoard] = []
     /// Changes with every edit of a board on this device: `LocalBoard` isn't observed.
     private(set) var boardsOnThisDevice: [Workspace] = []
     var allBoards: [Workspace] { boardsOnThisDevice + workspaces }
@@ -89,12 +91,15 @@ final class AppStore {
         connectionStore: RemoteConnectionProfileStoring = RemoteConnectionProfileStore(),
         cache: BoardCache = BoardCache(),
         localBoards: LocalBoards = LocalBoards(),
-        settings: UserDefaults = .standard
+        settings: UserDefaults = .standard,
+        devices: DeviceSync? = nil
     ) {
         self.localBoards = localBoards
+        self.devices = devices ?? DeviceSync(localBoards: localBoards)
         self.settings = settings
         self.connectionStore = connectionStore
         self.cache = cache
+        self.devices.keeper = self
     }
 
     // MARK: - Boards on this device
@@ -112,6 +117,7 @@ final class AppStore {
         guard LocalBoards.areAvailable else { return }
         boardsHere = localBoards.open()
         listLocalBoards()
+        devices.open()
         let last = settings.string(forKey: Self.lastBoardKey)
         if let board = boardsOnThisDevice.first(where: { $0.id == last }) { selectedWorkspace = board }
     }
@@ -121,17 +127,20 @@ final class AppStore {
         boardsHere.append(board)
         listLocalBoards()
         selectedWorkspace = board.workspace
+        devices.wake()
     }
 
     func renameBoard(to name: String) throws {
         try localBoard?.rename(to: name)
         listLocalBoards()
-        showLocalBoard()
+        showOwnEdit()
     }
 
-    /// Deletes the board on screen, which must be on this device.
+    /// Deletes the board on screen, which must be on this device, here and on the
+    /// person's other devices.
     func deleteBoard() throws {
         guard let localBoard else { return }
+        try devices.delete(localBoard.id)
         try localBoards.delete(localBoard)
         boardsHere.removeAll { $0 === localBoard }
         listLocalBoards()
@@ -139,20 +148,30 @@ final class AppStore {
     }
 
     private func listLocalBoards() {
-        boardsOnThisDevice = boardsHere.map(\.workspace)
+        let list = boardsHere.map(\.workspace)
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        // Views are only drawn again for news, since syncing asks often.
+        if list != boardsOnThisDevice { boardsOnThisDevice = list }
+    }
+
+    /// The other devices should hear about it, too.
+    private func showOwnEdit() {
+        showLocalBoard()
+        devices.wake()
     }
 
     /// Shows the selected board if it is on this device. Returns whether it is.
     @discardableResult
     private func showLocalBoard() -> Bool {
         guard let localBoard else { return false }
-        _selectedWorkspace = localBoard.workspace
+        let columns = localBoard.state.columns.filter { $0.kind != "cancelled" }
+        let current = localBoard.problem == nil ? localBoard.state.tickets : []
+        if _selectedWorkspace != localBoard.workspace { _selectedWorkspace = localBoard.workspace }
         savedCopyDate = nil
         isLoading = false
         error = localBoard.problem?.localizedDescription
-        boardColumns = localBoard.state.columns.filter { $0.kind != "cancelled" }
-        tickets = localBoard.problem == nil ? localBoard.state.tickets : []
+        if boardColumns != columns { boardColumns = columns }
+        if tickets != current { tickets = current }
         return true
     }
 
@@ -416,7 +435,7 @@ final class AppStore {
     func updateTicket(_ id: String, update: TicketUpdate) async throws {
         if let localBoard {
             try localBoard.updateTicket(id, update)
-            showLocalBoard()
+            showOwnEdit()
             return
         }
         guard let client else { return }
@@ -441,7 +460,7 @@ final class AppStore {
     func createTicket(_ create: CreateTicket) async throws -> Ticket {
         if let localBoard {
             let ticket = try localBoard.createTicket(create)
-            showLocalBoard()
+            showOwnEdit()
             return ticket
         }
         guard let client else {
@@ -456,7 +475,7 @@ final class AppStore {
     func deleteTicket(_ id: String) async throws {
         if let localBoard {
             try localBoard.deleteTicket(id)
-            showLocalBoard()
+            showOwnEdit()
             return
         }
         guard let client else { return }
@@ -504,5 +523,36 @@ final class AppStore {
             path += "?before=\(before)"
         }
         return try await client.get(path)
+    }
+}
+
+// MARK: - The person's other devices
+
+extension AppStore: BoardKeeper {
+    var boardsToSync: [LocalBoard] { boardsHere }
+    var openBoardId: String? { localBoard?.id }
+
+    func boardArrived(_ board: LocalBoard) {
+        boardsHere.append(board)
+        listLocalBoards()
+    }
+
+    func boardWasDeleted(_ id: String) {
+        guard let board = boardsHere.first(where: { $0.id == id }) else { return }
+        let wasOnScreen = localBoard === board
+        try? localBoards.delete(board)
+        boardsHere.removeAll { $0 === board }
+        listLocalBoards()
+        if wasOnScreen { selectedWorkspace = allBoards.first }
+    }
+
+    func boardsChanged() {
+        listLocalBoards()
+        if localBoard != nil {
+            showLocalBoard()
+        } else if _selectedWorkspace == nil {
+            // The first board just came from another device. Wait until it has a name.
+            selectedWorkspace = boardsHere.first { $0.problem == nil }?.workspace
+        }
     }
 }

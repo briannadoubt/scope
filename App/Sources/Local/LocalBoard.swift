@@ -22,6 +22,9 @@ final class LocalBoard {
     /// Whether other devices have this board too, so its first change may come from them.
     private let isShared: Bool
 
+    /// Whether its file can be read in full, so nothing is sent or missed by mistake.
+    var canBeShared: Bool { problem != .damaged }
+
     enum Problem: LocalizedError {
         case newerVersion, damaged, waiting
 
@@ -35,11 +38,12 @@ final class LocalBoard {
     }
 
     enum EditError: LocalizedError {
-        case noTitle, notFound(String), notAnEpic(String), insideItself(String)
+        case noTitle, tooLong, notFound(String), notAnEpic(String), insideItself(String)
 
         var errorDescription: String? {
             switch self {
             case .noTitle: "A ticket needs a title."
+            case .tooLong: "That's too much text for one ticket."
             case .notFound(let id): "\(id) isn't on this board anymore."
             case .notAnEpic(let id): "\(id) isn't an epic."
             case .insideItself(let id): "\(id) can't go inside itself."
@@ -231,6 +235,7 @@ final class LocalBoard {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let lines = try new.map(encoder.encode)
+        guard lines.allSatisfy({ $0.count <= LockedBoard.changeBytes }) else { throw EditError.tooLong }
         try save(lines)
         lines.forEach(take)
         state = BoardState(replaying: events)
@@ -294,6 +299,8 @@ struct LocalBoards {
         #endif
     }
 
+    func folder(of board: String) -> URL { root.appending(path: board) }
+
     func open() -> [LocalBoard] {
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         return folders.compactMap { folder in
@@ -309,8 +316,7 @@ struct LocalBoards {
     }
 
     func delete(_ board: LocalBoard) throws {
-        BoardSync.forgetKeys(in: root.appending(path: board.id))
-        try FileManager.default.removeItem(at: root.appending(path: board.id))
+        try FileManager.default.removeItem(at: folder(of: board.id))
     }
 
     /// The letters before each ticket's number, worked out from the board's name.

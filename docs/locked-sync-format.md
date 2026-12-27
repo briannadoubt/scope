@@ -4,13 +4,16 @@ How a board's changes are locked before they leave a device, and who can open th
 The JavaScript (`src/locked-board.js`), Swift (`App/Sources/Local/LockedBoard.swift`)
 and Kotlin (`Android/app/src/main/java/com/briannadoubt/scope/local/LockedBoard.kt`)
 versions follow this and are checked by the same files in `test/locked-sync/`.
-Nothing sends packets yet, and nobody outside the project has reviewed this.
+The app sends them through a [mailbox](mailbox.md), to the devices on
+[the person's list](your-devices.md). Nobody outside the project has reviewed this.
 
 ## Parts
 
 - **Device.** Two P-256 key pairs, one to sign and one to receive keys. The private
-  halves never leave the device. A device uses different ones for each board, so
-  boards can't be linked, and a board that was deleted can be added again.
+  halves never leave the device. It uses the same ones for all its boards, so a
+  mailbox that holds several can tell they belong to the same person. A device that lost
+  a board's packets has to fetch its own before it sends, and one that was removed or
+  restored from a backup gets new keys.
 - **Key.** 32 random bytes that lock packets. A board has a *first key*, and gets a
   new key whenever a device is removed. Keys belong to one board.
 - **Packet.** Some changes, or news about devices and keys, signed by one device and
@@ -124,6 +127,7 @@ A device sends only while it is a member, isn't conflicting and has all its own 
 3. It sends **every change on its board that isn't in a used packet**, letter for letter. This covers new
    edits, a first upload, and changes that came from a device removed since: whoever
    already had them sends them again, so they don't disappear from some devices only.
+   A change over 1 MiB is not sent. Apps refuse to make one.
 
 Packets are saved in order before they are sent, and after a failed save the same ones
 are saved again, so a number is never used twice. A device restored
@@ -134,6 +138,8 @@ from a backup gets new keys and has to be added again, for the same reason.
 - Packets that wait are kept, since the missing piece may still come. Whatever carries
   packets has to limit how many a stranger can leave.
 - A device that hasn't heard about a removal still locks with the old key.
+- Members are trusted. One could say it made a key that a removed device made, or replace
+  an old change by writing another version with a lower SHA-256.
 - A removed device keeps what it had. By signing removals of its own, it can also stop
   the others syncing, though not read or change anything; they keep their boards and
   can start again. A mailbox that refuses its packets prevents this.

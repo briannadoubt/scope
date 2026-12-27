@@ -4,7 +4,9 @@ import SwiftUI
 /// Shown until there is a board: start one on this device, or open a hub's.
 struct WelcomeView: View {
     @State private var isStartingBoard = false
+    @Environment(AppStore.self) private var store
     @State private var isConnecting = false
+    @State private var isJoining = false
 
     var body: some View {
         ScrollView {
@@ -31,10 +33,13 @@ struct WelcomeView: View {
                         Text("Start a Board").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    Button { isConnecting = true } label: {
-                        Text("Connect to a Hub").frame(maxWidth: .infinity)
+                    Button { isJoining = true } label: {
+                        Text("I Have Scope on Another Device").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    Button("Connect to a Hub") { isConnecting = true }
+                        .buttonStyle(.borderless)
+                        .padding(.top, 4)
                 }
                 .controlSize(.large)
                 .frame(maxWidth: 320)
@@ -46,6 +51,7 @@ struct WelcomeView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .sheet(isPresented: $isStartingBoard) { StartBoardView().sheetSize() }
+        .sheet(isPresented: $isJoining) { AddDeviceView(letsIn: false, sync: store.devices).sheetSize() }
         .sheet(isPresented: $isConnecting) { ConnectionView(isSheet: true).sheetSize() }
     }
 }

@@ -54,14 +54,17 @@ export class MailboxClient {
     }
   }
 
-  /** Packets after `after`, and where to continue. */
+  /**
+   * Packets after `after`, and where to continue. `made` says which filling of the mailbox
+   * this is: if it changed, start over from 0 and send everything again.
+   */
   async get(after = 0, { wait = false } = {}) {
     const packets = [];
     for (let next = after; ;) {
       const page = await this.request('GET', `/packets?after=${next}${wait && !packets.length ? '&wait=1' : ''}`);
       packets.push(...page.packets.map((packet) => Buffer.from(packet, 'base64')));
       next = page.next;
-      if (!page.more) return { packets, next };
+      if (!page.more) return { packets, next, made: page.made };
     }
   }
 }

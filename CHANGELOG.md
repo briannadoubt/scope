@@ -9,12 +9,16 @@
 - **Android app** in `Android/`, matching the iOS app. Build it from source for now.
   It works by itself too: start a board and it is kept on the device, without a hub.
 - **A locked mailbox** (`scope mailbox`) where a board's devices will leave changes for
-  each other. It can't open them, and anyone can run one. No app uses it yet.
+  each other. It can't open them, and anyone can run one.
+- **Add a device with a QR code.** Every board is then on all your Apple devices, now and
+  later, without an account. Both show the same emoji before anything is shared, changes
+  are locked before they leave, and a device can be removed again.
 - **Invite-only hubs.** Set `SCOPE_SIGNUPS=invite` and new people need an invite to
   create an account. Existing accounts keep working. `scope-hub.fly.dev` is now invite only.
 
 ### Changed
 
+- The app warns before pairing with a hub on the network that it can't identify.
 - **Every device builds the same board**, whatever order changes arrive in. Before,
   boards mixing old and new changes could be put in different orders.
 - A new change always counts as later than everything its board already holds, even

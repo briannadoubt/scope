@@ -17,6 +17,8 @@ const TAG = 16;
 const SMALLEST = 1024;
 /** Roughly how much one packet holds, so a big board is sent in pieces. */
 const PACKET_BYTES = 256 * 1024;
+/** A bigger change stays on this device, so that it can't hold up the others in a mailbox. */
+const CHANGE_BYTES = 1024 * 1024;
 /** Kinds that say what a device is doing right now, not what changed. */
 const STAYS_HERE = new Set(['agent.heartbeat']);
 
@@ -360,7 +362,7 @@ export class LockedBoard {
   async send(lines, { name } = {}) {
     if (!this.canSend) return [];
     const unsent = [...lines].map(changeIn).filter((change) =>
-      change && !this.#sent.has(change.hash) && !STAYS_HERE.has(change.kind)).map(({ line }) => line);
+      change && !this.#sent.has(change.hash) && !STAYS_HERE.has(change.kind) && Buffer.byteLength(change.line) <= CHANGE_BYTES).map(({ line }) => line);
     const made = [];
     let key = unsent.length ? this.#cleanKey() : null;
     const handOver = this.#gaps();
