@@ -6,6 +6,7 @@ import com.briannadoubt.scope.model.Ticket
 import com.briannadoubt.scope.model.TicketType
 import com.briannadoubt.scope.model.TicketUpdate
 import com.briannadoubt.scope.model.Workspace
+import com.briannadoubt.scope.store.KeyValues
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -26,10 +27,19 @@ class BoardFolder(val board: File, val locked: File) {
 
 object Device {
     /**
-     * What this device is called, such as Pixel 10. The history of a board on this device
-     * says who made a change, and with no account that is all there is to say.
+     * What this is, such as Pixel 10. The history of a board on this device says who
+     * made a change, and with no account that is all there is to say.
      */
-    val name: String = Build.MODEL?.trim().orEmpty().ifEmpty { "Android" }
+    val kind: String = Build.MODEL?.trim().orEmpty().ifEmpty { "Android" }
+
+    /** Where the name is remembered. Set once, when the app starts. */
+    @Volatile
+    var settings: KeyValues? = null
+
+    /** What the person's other devices call this one. */
+    var name: String
+        get() = settings?.get("deviceName") ?: kind
+        set(value) = settings?.set("deviceName", value.trim().take(60).wellFormed().ifEmpty { null }) ?: Unit
 }
 
 /**
@@ -65,6 +75,9 @@ class LocalBoard private constructor(
     /** Why this board can't be shown or changed, if it can't. */
     val problem: BoardException?
         get() = unreadable ?: if (hasStarted) null else if (isShared) BoardException.Waiting() else BoardException.Damaged()
+
+    /** Whether its file can be read in full, so nothing is sent or missed by mistake. */
+    val canBeShared: Boolean get() = problem !is BoardException.Damaged
 
     companion object {
         /** Null when nothing was ever saved, because starting the board was cut short. */
@@ -237,7 +250,7 @@ class LocalBoard private constructor(
             val stamp = Stamp.next(latest, time).also { latest = it }
             val fields = mapOf(
                 "v" to JsonPrimitive(BoardEvent.FORMAT_VERSION), "id" to JsonPrimitive(id), "ts" to JsonPrimitive(isoText(time)),
-                "actor" to JsonPrimitive(Device.name), "kind" to JsonPrimitive(kind), "payload" to JsonObject(payload),
+                "actor" to JsonPrimitive(Device.kind), "kind" to JsonPrimitive(kind), "payload" to JsonObject(payload),
                 "hlc" to JsonPrimitive(stamp),
             )
             return JsonObject(fields + group).toString().wellFormed()
@@ -255,6 +268,7 @@ class LocalBoard private constructor(
                 mapOf("transactionId" to group, "eventIds" to JsonArray(ids.map(::JsonPrimitive))),
             )
         }
+        if (lines.any { it.toByteArray().size > LockedBoard.LONGEST_CHANGE }) throw BoardException.TooLong()
         save(lines)
     }
 
@@ -262,7 +276,7 @@ class LocalBoard private constructor(
     fun lines(): List<String> {
         (unreadable as? BoardException.Damaged)?.let { throw it }
         // Only what was shown as saved.
-        return folder.changes.readBytes().lines(end).map { it.decodeToString() }
+        return folder.changes.readBytes().lines(end).mapNotNull { it.textOrNull() }
     }
 
     /**
@@ -295,19 +309,34 @@ class LocalBoard private constructor(
     }
 }
 
-/** The boards kept on this device. [locked] is somewhere that is never backed up. */
+/**
+ * The boards kept on this device. [locked] is somewhere that is never backed up.
+ * [all] can be read on any thread, but only one may change boards.
+ */
 class LocalBoards(private val root: File, private val locked: File) {
-    private fun folder(id: String) = BoardFolder(File(root, id), File(locked, id))
+    @Volatile
+    var all: List<LocalBoard> = emptyList()
+        private set
 
-    fun open(): List<LocalBoard> =
-        root.list().orEmpty().map(::folder).filter { it.changes.exists() }.mapNotNull { LocalBoard.open(it) }
+    fun folder(id: String) = BoardFolder(File(root, id), File(locked, id))
+
+    fun open(): List<LocalBoard> {
+        all = root.list().orEmpty().map(::folder).filter { it.changes.exists() }.mapNotNull { LocalBoard.open(it) }
+        return all
+    }
 
     fun start(name: String, key: String): LocalBoard =
-        LocalBoard.start(name, key, folder("ws_" + UUID.randomUUID().toString().replace("-", "").take(20)))
+        LocalBoard.start(name, key, folder("ws_" + UUID.randomUUID().toString().replace("-", "").take(20))).also(::add)
+
+    /** One that came from another device. */
+    fun add(board: LocalBoard) {
+        all = all + board
+    }
 
     fun delete(board: LocalBoard) {
         val isGone = board.folder.locked.deleteRecursively() and board.folder.board.deleteRecursively()
         if (!isGone) throw BoardException.NotDeleted()
+        all = all - board
     }
 
     companion object {

@@ -1,6 +1,7 @@
 package com.briannadoubt.scope
 
 import com.briannadoubt.scope.local.BoardFolder
+import com.briannadoubt.scope.local.DeviceKeyStore
 import com.briannadoubt.scope.local.LocalBoards
 import com.briannadoubt.scope.net.ClientIdentity
 import com.briannadoubt.scope.net.IdentityStore
@@ -38,3 +39,10 @@ fun sharedExamples(folder: String): List<File> =
 
 fun boardsIn(folder: File) = LocalBoards(File(folder, "boards"), File(folder, "locked"))
 fun boardFolder(root: File, id: String) = BoardFolder(File(root, "boards/$id"), File(root, "locked/$id"))
+
+class MemoryDeviceKeys : DeviceKeyStore {
+    val items = mutableMapOf<String, ByteArray>()
+    override fun save(secret: ByteArray, name: String) { items[name] = secret }
+    override fun load(name: String) = items[name]
+    override fun delete(name: String) { items -= name }
+}

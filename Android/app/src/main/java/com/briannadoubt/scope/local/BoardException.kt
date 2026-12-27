@@ -9,6 +9,7 @@ sealed class BoardException(message: String) : Exception(message) {
 
     // Why an edit was refused.
     class NoTitle : BoardException("A ticket needs a title.")
+    class TooLong : BoardException("That's too much text for one ticket.")
     class NotFound(id: String) : BoardException("$id isn't on this board anymore.")
     class NotAnEpic(id: String) : BoardException("$id isn't an epic.")
     class InsideItself(id: String) : BoardException("$id can't go inside itself.")
@@ -21,4 +22,5 @@ sealed class BoardException(message: String) : Exception(message) {
     class NotAMember : BoardException("This device isn't on this board anymore.")
     class AddedBefore : BoardException("That device was already added once.")
     class NotOnThisBoard : BoardException("That device isn't on this board.")
+    class NotReadable : BoardException("Scope couldn't lock these changes so that other devices can read them.")
 }

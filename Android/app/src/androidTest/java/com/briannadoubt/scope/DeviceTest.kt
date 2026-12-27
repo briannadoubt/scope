@@ -1,5 +1,18 @@
 package com.briannadoubt.scope
 
+import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.briannadoubt.scope.local.MailboxPlace
+import com.briannadoubt.scope.local.MeetingCode
+import com.briannadoubt.scope.local.P256
+import com.briannadoubt.scope.ui.devices.QrCode
+import com.briannadoubt.scope.ui.devices.drawCode
+import com.google.zxing.RGBLuminanceSource
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -173,6 +186,24 @@ class DeviceTest {
             assertTrue(hub.canPair)
         } finally {
             nsd.unregisterService(listener)
+        }
+    }
+
+    /** The code as it is drawn, read the way the scanner reads it. */
+    @Test fun theDrawnCodeCanBeRead() {
+        val key = P256.compressed(P256.publicBytes(P256.privateKey(P256.newPrivateKey())!!))
+        for (address in listOf(MailboxPlace.STANDARD, "https://a-rather-long-name.mailbox.example.com:8443/scope/mailbox")) {
+            val code = MeetingCode.new(MeetingCode.Role.HasBoards, key, address)
+            for (width in listOf(200, 400, 900)) {
+                val margin = 20
+                val picture = Bitmap.createBitmap(width + 2 * margin, width + 2 * margin, Bitmap.Config.ARGB_8888)
+                picture.eraseColor(android.graphics.Color.WHITE)
+                val canvas = Canvas(picture.asImageBitmap()).apply { translate(margin.toFloat(), margin.toFloat()) }
+                CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(width.toFloat(), width.toFloat())) { drawCode(QrCode(code.link)) }
+                val pixels = IntArray(picture.width * picture.height)
+                picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
+                assertEquals("$address $width", code.link, QrCode.read(RGBLuminanceSource(picture.width, picture.height, pixels)))
+            }
         }
     }
 }

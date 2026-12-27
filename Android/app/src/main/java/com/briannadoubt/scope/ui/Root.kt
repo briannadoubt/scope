@@ -81,6 +81,8 @@ import com.briannadoubt.scope.ui.board.BoardScreen
 import com.briannadoubt.scope.ui.connect.ConnectScreen
 import com.briannadoubt.scope.ui.connect.StartBoardDialog
 import com.briannadoubt.scope.ui.connect.WelcomeScreen
+import com.briannadoubt.scope.ui.devices.AddDeviceDialog
+import com.briannadoubt.scope.ui.devices.OwnerCheck
 import com.briannadoubt.scope.ui.graph.GraphScreen
 import com.briannadoubt.scope.ui.ticket.DiscardDialog
 import com.briannadoubt.scope.ui.ticket.OpenTicket
@@ -106,6 +108,8 @@ fun ScopeRoot(store: AppStore, pairing: Pairing, preferences: KeyValues) {
             store.client == null && store.boardsOnThisDevice.isEmpty() -> WelcomeScreen(store, connect)
             else -> saved.SaveableStateProvider("tabs") { Tabs(store, preferences, connect) }
         }
+        store.adding?.let { AddDeviceDialog(it, store::stopAdding) }
+        OwnerCheck(store.owner)
     }
 }
 

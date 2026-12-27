@@ -53,6 +53,18 @@ internal fun hkdf(key: ByteArray, salt: ByteArray, info: ByteArray, count: Int) 
 /** AES-256-GCM, with the 16-byte tag at the end. */
 internal object AesGcm {
     const val TAG = 16
+    private const val NONCE = 12
+
+    /** With a random nonce in front. */
+    fun seal(plain: ByteArray, key: ByteArray): ByteArray = randomBytes(NONCE).let { it + seal(plain, key, it, ByteArray(0)) }
+
+    /** Null if this wasn't sealed with [key], or was altered. */
+    fun open(sealed: ByteArray, key: ByteArray): ByteArray? = try {
+        if (sealed.size < NONCE + TAG) null
+        else open(sealed.copyOfRange(NONCE, sealed.size), key, sealed.copyOf(NONCE), ByteArray(0))
+    } catch (_: GeneralSecurityException) {
+        null
+    }
 
     fun seal(plain: ByteArray, key: ByteArray, nonce: ByteArray, about: ByteArray): ByteArray =
         cipher(Cipher.ENCRYPT_MODE, key, nonce, about).doFinal(plain)
@@ -116,6 +128,19 @@ internal object P256 {
         val text = "scope".toByteArray()
         val signature = sign(key, text)
         return listOf(y, prime - y).map { byteArrayOf(4) + x + it.toBytes() }.first { verify(publicKey(it)!!, text, signature) }
+    }
+
+    /** The shorter way to write a public key, in 33 bytes: x, and whether y is odd. */
+    fun compressed(bytes: ByteArray): ByteArray = byteArrayOf((2 + (bytes[64].toInt() and 1)).toByte()) + bytes.copyOfRange(1, 33)
+
+    /** The 65 bytes for those 33, or null if they aren't a point on the curve. */
+    fun expanded(bytes: ByteArray): ByteArray? {
+        if (bytes.size != 33 || bytes[0] !in 2..3) return null
+        val x = BigInteger(1, bytes.copyOfRange(1, 33))
+        val y = ySquared(x).modPow(prime.add(BigInteger.ONE).shiftRight(2), prime)
+        val isOdd = bytes[0] == 3.toByte()
+        val made = byteArrayOf(4) + bytes.copyOfRange(1, 33) + (if (y.testBit(0) == isOdd) y else prime - y).toBytes()
+        return made.takeIf { publicKey(it) != null }
     }
 
     private fun ySquared(x: BigInteger) = x.pow(3).subtract(x.multiply(BigInteger.valueOf(3))).add(b).mod(prime)

@@ -2,10 +2,9 @@ package com.briannadoubt.scope.local
 
 /**
  * Keeps a board on this device the same as on the person's other devices, by making and
- * taking in locked packets. Something else carries them between devices, and the caller
- * has the device's keys.
+ * taking in locked packets. [DeviceSync] carries them, and has the device's keys.
  */
-class BoardSync private constructor(val board: LocalBoard, private val store: LockedStore) {
+class BoardSync private constructor(val board: LocalBoard, val store: LockedStore) {
     val locked: LockedBoard get() = store.locked
 
     /** Changes from other devices that this version of Scope can't make sense of. */
@@ -14,13 +13,17 @@ class BoardSync private constructor(val board: LocalBoard, private val store: Lo
 
     companion object {
         /** Gets a board that is only on this device ready for others. */
-        fun start(board: LocalBoard, device: DeviceKeys) = BoardSync(board, LockedStore.start(board.folder.locked, device))
+        fun start(board: LocalBoard, device: DeviceKeys, mailbox: MailboxPlace) =
+            BoardSync(board, LockedStore.start(board.folder.locked, device, mailbox))
 
-        /** Joins a board another device let this one into, keeping what is in the folder already. */
-        fun join(folder: BoardFolder, device: DeviceKeys, welcome: LockedBoard.Welcome): BoardSync {
-            val existing = if (folder.changes.exists()) LocalBoard.open(folder) else null
-            val store = LockedStore.join(folder.locked, device, welcome)
-            return BoardSync(existing ?: LocalBoard.join(folder), store).apply { mergeChanges() }
+        /**
+         * Joins a board another device let this one into. If the board is here already, its
+         * changes are kept and sent to the others.
+         */
+        fun join(folder: BoardFolder, device: DeviceKeys, welcome: LockedBoard.Welcome, mailbox: MailboxPlace, board: LocalBoard? = null): BoardSync {
+            val here = board ?: if (folder.changes.exists()) LocalBoard.open(folder) else null
+            val store = LockedStore.join(folder.locked, device, welcome, mailbox)
+            return BoardSync(here ?: LocalBoard.join(folder), store).apply { mergeChanges() }
         }
 
         /** Null for a board that is only on this device. */
@@ -36,7 +39,7 @@ class BoardSync private constructor(val board: LocalBoard, private val store: Lo
      */
     fun packetsToSend(): List<ByteArray> {
         val lines = board.lines()
-        return store.change { it.send(lines, Device.name) }
+        return store.change { it.send(lines, Device.kind) }
     }
 
     /** Takes in packets in any order. Returns how many were refused as altered or forged. */

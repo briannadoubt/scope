@@ -48,6 +48,8 @@ import com.briannadoubt.scope.model.HistoryEntry
 import com.briannadoubt.scope.model.Workspace
 import com.briannadoubt.scope.net.userMessage
 import com.briannadoubt.scope.store.AppStore
+import com.briannadoubt.scope.ui.devices.BoardMailbox
+import com.briannadoubt.scope.ui.devices.DevicesSection
 import com.briannadoubt.scope.ui.markdown.Markdown
 import kotlinx.coroutines.CancellationException
 
@@ -70,7 +72,10 @@ fun OverviewScreen(store: AppStore, onSwitch: (Workspace) -> Unit) {
             }
             board.description?.takeIf { it.isNotBlank() }?.let { Section("Description") { Text(it) } }
             board.overview?.takeIf { it.isNotBlank() }?.let { Section("Overview") { Markdown(it) } }
-            if (board.isOnThisDevice) DeviceBoardActions(store, board)
+            if (board.isOnThisDevice) {
+                BoardMailbox(store, board)
+                DeviceBoardActions(store, board)
+            }
         }
     }
 }
@@ -88,7 +93,7 @@ private fun DeviceBoardActions(store: AppStore, board: Workspace) {
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
     ) { Text("Delete board") }
     Text(
-        "This board is only on this device, and Android’s backups leave it out.",
+        if (store.devices.isOn) "This board is on all your devices." else "This board is only on this device, and Android’s backups leave it out.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     name?.let { typed ->
@@ -105,7 +110,10 @@ private fun DeviceBoardActions(store: AppStore, board: Workspace) {
     if (isDeleting) AlertDialog(
         onDismissRequest = { isDeleting = false },
         title = { Text("Delete “${board.displayName}”?") },
-        text = { Text("Its tickets and history are deleted from this device. This can’t be undone.") },
+        text = {
+            val place = if (store.devices.isOn) "all your devices" else "this device"
+            Text("Its tickets and history are deleted from $place. This can’t be undone.")
+        },
         confirmButton = {
             TextButton({ isDeleting = false; task.run { store.deleteBoard() } }) {
                 Text("Delete board", color = MaterialTheme.colorScheme.error)
@@ -178,6 +186,7 @@ fun SettingsScreen(store: AppStore, hasEdits: Boolean, onSwitch: (Workspace) -> 
     var leaving by remember { mutableStateOf(false) }
     Scaffold(topBar = { TopAppBar({ Text("Settings") }) }) { padding ->
         Page(Modifier.padding(padding)) {
+            DevicesSection(store)
             val hub = store.client
             Section("Hub") {
                 if (hub == null) {

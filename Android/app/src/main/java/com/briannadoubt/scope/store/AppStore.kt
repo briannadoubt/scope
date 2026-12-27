@@ -7,8 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.briannadoubt.scope.local.BoardException
+import com.briannadoubt.scope.local.DeviceSync
 import com.briannadoubt.scope.local.LocalBoard
-import com.briannadoubt.scope.local.LocalBoards
+import com.briannadoubt.scope.local.MeetingCode
 import com.briannadoubt.scope.model.BoardColumn
 import com.briannadoubt.scope.model.BoardResponse
 import com.briannadoubt.scope.model.CreateTicket
@@ -35,14 +36,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -55,7 +56,8 @@ class AppStore(
     private val connections: ConnectionStore,
     private val cache: BoardCache,
     private val identities: IdentityStore,
-    private val localBoards: LocalBoards,
+    /** Has the boards on this device, and keeps them the same as on the person's others. */
+    val devices: DeviceSync,
     private val settings: KeyValues,
     /** Outlives the screens, so what the user asked for isn't cut off by rotating. */
     private val background: CoroutineScope,
@@ -80,8 +82,7 @@ class AppStore(
     /** The boards kept on this device, by name. */
     var boardsOnThisDevice by mutableStateOf<List<Workspace>>(emptyList())
         private set
-    private var boardsHere = emptyList<LocalBoard>()
-    private val localEdits = Mutex()
+    private val boardsHere get() = devices.boards.all
     val allBoards: List<Workspace> get() = boardsOnThisDevice + workspaces
 
     var selected by mutableStateOf<Workspace?>(null)
@@ -149,6 +150,63 @@ class AppStore(
     /** The one task with this name. A rebuilt screen asks for it again and finds it as it was. */
     fun task(name: String): Task = tasks.getOrPut(name) { Task(background) }
 
+    // The person's devices
+
+    val owner = Owner()
+
+    /** A device being added to the person's own, or this one to theirs. */
+    var adding by mutableStateOf<AddingDevice?>(null)
+        private set
+
+    init {
+        devices.openBoard = { selected?.takeIf { it.isOnThisDevice }?.id }
+        devices.onBoardsChanged = { background.launch { boardsChanged() } }
+    }
+
+    fun addDevice(letsIn: Boolean) {
+        adding?.stop()
+        // The new device is usually the one in the hand, so it scans.
+        adding = AddingDevice(letsIn, devices, background, owner::check, { hasNetwork }).apply { if (letsIn) show() }
+    }
+
+    /** With a code the system's camera read, which says who has the boards. */
+    fun addDevice(code: MeetingCode) {
+        background.launch {
+            // The link may have started the app, and then the boards aren't open yet.
+            snapshotFlow { isReady }.first { it }
+            addDevice(letsIn = code.role == MeetingCode.Role.WantsIn)
+            adding?.answer(code)
+        }
+    }
+
+    fun stopAdding() {
+        adding?.stop()
+        adding = null
+    }
+
+    /** Keeps the boards on this device up with the others for as long as this runs. */
+    suspend fun keepUp() {
+        devices.start(background)
+        try {
+            awaitCancellation()
+        } finally {
+            devices.pause(background)
+        }
+    }
+
+    /** Another device changed something, or this one just sent what it had. */
+    private suspend fun boardsChanged() {
+        if (boardsHere.map { it.workspace }.toSet() != boardsOnThisDevice.toSet()) listLocalBoards()
+        val board = selected
+        when {
+            // It was deleted on another device.
+            board?.isOnThisDevice == true && localBoard == null -> select(allBoards.firstOrNull())
+            // The first board just came from another device. Wait until it has a name.
+            board == null -> boardsHere.firstOrNull { it.problem == null }?.let { show(it.workspace) }
+            else -> showLocalBoard()
+        }
+    }
+
     // Boards on this device
 
     /** The board on screen, if it is kept on this device. */
@@ -157,8 +215,9 @@ class AppStore(
 
     /** Opens the boards kept on this device, and shows the one that was open last. */
     private suspend fun openLocalBoards() {
-        boardsHere = withContext(io) { localBoards.open() }
+        withContext(devices.work) { devices.boards.open() }
         listLocalBoards()
+        devices.open()
         val last = settings[LAST_BOARD]
         boardsOnThisDevice.firstOrNull { it.id == last }?.let(::show)
     }
@@ -169,8 +228,8 @@ class AppStore(
 
     /** Makes a board on this device. It doesn't need a hub, and isn't on screen until it is opened. */
     suspend fun startBoard(name: String, key: String): Workspace {
-        val board = saving { localBoards.start(name, key) }
-        boardsHere = boardsHere + board
+        val board = saving { devices.boards.start(name, key) }
+        devices.wake()
         listLocalBoards()
         return board.workspace
     }
@@ -180,24 +239,28 @@ class AppStore(
         listLocalBoards()
     }
 
-    /** Deletes the board on screen, which must be on this device. */
+    /** Deletes the board on screen, which must be on this device, here and on the person's other devices. */
     suspend fun deleteBoard() {
         val board = localBoard ?: return
-        localEdits.withLock { saving { localBoards.delete(board) } }
-        boardsHere = boardsHere - board
+        saving {
+            devices.deleteElsewhere(board.id)
+            devices.boards.delete(board)
+        }
         listLocalBoards()
         if (selected?.id == board.id) select(allBoards.firstOrNull())
     }
 
     /** One change at a time. They are saved before they are shown. */
     private suspend fun <T> edit(board: LocalBoard, change: LocalBoard.() -> T): T = try {
-        localEdits.withLock { saving { board.change() } }
+        saving { board.change() }
     } finally {
         // It may have been saved even if nobody is waiting for it any more.
         showLocalBoard()
+        // The other devices should hear about it, too.
+        devices.wake()
     }
 
-    private suspend fun <T> saving(work: () -> T): T = withContext(io) {
+    private suspend fun <T> saving(work: () -> T): T = withContext(devices.work) {
         try {
             work()
         } catch (_: IOException) {

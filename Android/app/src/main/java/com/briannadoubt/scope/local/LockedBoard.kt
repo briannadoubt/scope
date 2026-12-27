@@ -71,6 +71,12 @@ class LockedBoard private constructor(
         /** Roughly how much one packet holds, so a big board is sent in pieces. */
         private const val PACKET_BYTES = 256 * 1024
 
+        /**
+         * In bytes. A bigger change stays on this device, so that it can't hold up the
+         * others in a mailbox that has no room for its packet.
+         */
+        const val LONGEST_CHANGE = 1024 * 1024
+
         /** Kinds that say what a device is doing right now, not what changed. */
         private val staysHere = setOf("agent.heartbeat")
 
@@ -163,6 +169,9 @@ class LockedBoard private constructor(
     fun copy() = LockedBoard(device, welcome, LinkedHashMap(held), keys.toMutableMap()).also {
         it.workOut()
     }
+
+    /** The public keys of a device that was ever added. */
+    fun card(device: String): DeviceKeys.Card? = known[device]?.card
 
     /** Each device's own packets are in the order it made them. */
     val packets: List<ByteArray> get() = held.values.sortedBy { it.content?.number ?: 0 }.map { it.bytes }
@@ -308,7 +317,8 @@ class LockedBoard private constructor(
     fun send(lines: List<String>, name: String): List<ByteArray> {
         if (!canSend) return emptyList()
         val unsent = lines.filter { line ->
-            val change = Change.read(line)
+            // Half an emoji can't be written down, so it would come out as another change.
+            val change = line.takeIf { it.toByteArray().size <= LONGEST_CHANGE && it.wellFormed() == it }?.let(Change::read)
             change != null && change.hash !in sent && change.kind !in staysHere
         }
         var handOver = gaps()
@@ -416,7 +426,9 @@ class LockedBoard private constructor(
         )
         val body = (listOf(about.toString().wellFormed()) + lines).joinToString("\n").toByteArray()
         val packet = lock(body, keys.getValue(key), id, device)
+        val count = held.size
         receive(listOf(packet))
+        if (held.size == count) throw BoardException.NotReadable()
         return packet
     }
 

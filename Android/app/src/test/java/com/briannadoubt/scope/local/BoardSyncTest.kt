@@ -17,13 +17,14 @@ import java.io.IOException
 
 class BoardSyncTest {
     @get:Rule val root = TemporaryFolder()
+    private val mailbox = MailboxPlace.new()
     private val devices = mutableMapOf<String, DeviceKeys>()
 
     private fun folder(name: String) = boardFolder(File(root.root, name), "ws_board")
     private fun device(name: String) = devices.getOrPut(name) { DeviceKeys.make() }
 
-    private fun start(name: String = "Ana") = BoardSync.start(LocalBoard.start("Kitchen", "KR", folder(name)), device(name))
-    private fun join(name: String, by: BoardSync) = BoardSync.join(folder(name), device(name), by.add(device(name).card))
+    private fun start(name: String = "Ana") = BoardSync.start(LocalBoard.start("Kitchen", "KR", folder(name)), device(name), mailbox)
+    private fun join(name: String, by: BoardSync) = BoardSync.join(folder(name), device(name), by.add(device(name).card), mailbox)
     private fun reopen(name: String) = BoardSync.open(LocalBoard.open(folder(name))!!, device(name))
 
     private fun meet(vararg syncs: BoardSync) = repeat(4) {
@@ -91,7 +92,7 @@ class BoardSyncTest {
         fun ByteArray.holds(part: ByteArray) = String(this, Charsets.ISO_8859_1).contains(String(part, Charsets.ISO_8859_1))
         val device = ana.locked.device
         val secrets = listOf(device.secret.copyOf(32), device.secret.copyOfRange(32, 64))
-        val hidden = listOf("Surprise", "party", "Kitchen", "ticket.create", "payload", "device", Device.name, device.id).map { it.toByteArray() } +
+        val hidden = listOf("Surprise", "party", "Kitchen", "ticket.create", "payload", "device", Device.kind, device.id).map { it.toByteArray() } +
             secrets + device.id.hexToByteArray()
         for (packet in ana.locked.packets) for (word in hidden) assertFalse(packet.holds(word))
         val files = folder("Ana").locked.listFiles()!!
@@ -164,7 +165,7 @@ class BoardSyncTest {
     @Test
     fun oneDeviceCanBeOnManyBoards() {
         val kitchen = start()
-        val garden = BoardSync.start(LocalBoard.start("Garden", "GA", boardFolder(root.root, "ws_garden")), device("Ana"))
+        val garden = BoardSync.start(LocalBoard.start("Garden", "GA", boardFolder(root.root, "ws_garden")), device("Ana"), mailbox)
         assertTrue(kitchen.locked.id != garden.locked.id)
         assertEquals("Another board's packets don't open", 0, kitchen.receive(garden.locked.packets))
         assertEquals(kitchen.locked.members, listOf(device("Ana").id))
@@ -242,6 +243,45 @@ class BoardSyncTest {
         assertEquals(ana.board.workspace.name, ben.board.workspace.name)
         assertEquals(ben.board.workspace.name, reopen("Ana")!!.board.workspace.name)
         assertTrue(ana.packetsToSend().isEmpty())
+    }
+
+    /** Not one mailbox would take its packet, and everything after it would wait. */
+    @Test
+    fun aBrokenOrHugeLineDoesNotHoldUpOthers() {
+        val board = LockedBoard.start(DeviceKeys.make())
+        val good = """{"id":"good","kind":"x"}"""
+        val broken = "{\"id\":\"broken\",\"kind\":\"\uD83D\"}"
+        val huge = """{"id":"huge","kind":"${"x".repeat(LockedBoard.LONGEST_CHANGE)}"}"""
+        board.send(listOf(broken, huge, good), "Ana")
+        assertEquals(setOf("good"), board.changes.keys)
+        assertTrue(board.send(listOf(broken, huge, good), "Ana").isEmpty())
+    }
+
+    @Test
+    fun aTicketTooLongToSyncIsRefused() {
+        val ana = start()
+        val long = CreateTicket("Long", description = "x".repeat(LockedBoard.LONGEST_CHANGE), status = "todo")
+        assertThrows(BoardException.TooLong::class.java) { ana.board.createTicket(long) }
+        assertTrue(ana.titles.isEmpty())
+        ana.board.createTicket(ticket("Short"))
+        assertEquals(listOf("Short"), ana.titles)
+    }
+
+    @Test
+    fun whatTheMailboxHasIsRemembered() {
+        val ana = start()
+        ana.packetsToSend()
+        val sent = ana.store.toUpload
+        assertEquals(ana.locked.packets.size, sent.size)
+        ana.store.mailboxHas(sent, 7)
+        ana.store.mailboxKnows(MailboxProgress.Devices(setOf("a"), setOf("b")))
+        val again = reopen("Ana")!!.store
+        assertTrue(again.toUpload.isEmpty())
+        assertEquals(ana.store.progress, again.progress)
+        val other = MailboxPlace.new("https://other.example")
+        again.startMailboxOver(other)
+        assertEquals(other, reopen("Ana")!!.store.mailbox)
+        assertEquals(sent.size, reopen("Ana")!!.store.toUpload.size)
     }
 
     @Test

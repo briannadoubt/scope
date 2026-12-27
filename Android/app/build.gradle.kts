@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val standardMailbox = "https://scope-hub.fly.dev/mailbox"
+
 android {
     namespace = "com.briannadoubt.scope"
     compileSdk {
@@ -21,7 +23,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Another mailbox to try things with, such as -PscopeMailbox=http://localhost:4330.
+            val mailbox = providers.gradleProperty("scopeMailbox").getOrElse(standardMailbox)
+            buildConfigField("String", "MAILBOX", "\"$mailbox\"")
+        }
         release {
+            buildConfigField("String", "MAILBOX", "\"$standardMailbox\"")
             // Unsigned on purpose: no signing key lives in this repository.
             isMinifyEnabled = true
             isShrinkResources = true
@@ -61,6 +69,10 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.markdown)
     implementation(libs.okhttp)
+    implementation(libs.camera.compose)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.camera2)
+    implementation(libs.zxing)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

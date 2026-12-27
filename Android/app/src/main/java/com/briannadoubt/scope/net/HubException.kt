@@ -1,5 +1,6 @@
 package com.briannadoubt.scope.net
 
+import com.briannadoubt.scope.local.OfflineException
 import com.briannadoubt.scope.model.HubJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -58,6 +59,7 @@ val Throwable.isUnreachable: Boolean
 val Throwable.userMessage: String
     get() = when {
         this is HubException -> message!!
+        this is OfflineException -> message!!
         isCertificateProblem -> "The hub's certificate isn't trusted, so the app didn't connect."
         this is UnknownHostException -> "Can't find a hub at that address."
         this is IOException -> "Can't reach the hub."

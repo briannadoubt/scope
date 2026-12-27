@@ -2,6 +2,10 @@ package com.briannadoubt.scope
 
 import androidx.compose.runtime.snapshots.Snapshot
 import com.briannadoubt.scope.local.BoardException
+import com.briannadoubt.scope.local.DeviceKeys
+import com.briannadoubt.scope.local.DeviceSync
+import com.briannadoubt.scope.local.TestMailboxes
+import com.briannadoubt.scope.local.TestPhone
 import com.briannadoubt.scope.model.CreateTicket
 import com.briannadoubt.scope.model.TicketUpdate
 import com.briannadoubt.scope.net.HubEvent
@@ -93,7 +97,9 @@ class AppStoreTest {
         server.close()
     }
 
-    private fun newStore() = AppStore(ConnectionStore(values, secrets), BoardCache(folder.root), identities, boardsIn(boards.root), values, background, Dispatchers.Unconfined, retryMillis = 20)
+    private fun newStore() = AppStore(ConnectionStore(values, secrets), BoardCache(folder.root), identities, devices(), values, background, Dispatchers.Unconfined, retryMillis = 20)
+
+    private fun devices() = DeviceSync(boardsIn(boards.root), boards.root.resolve("devices"), MemoryDeviceKeys(), connect = { _, _ -> error("No mailbox here") })
 
     private fun connection(workspace: String? = null) = SavedConnection(server.url("/").toString(), "sk_secret", workspace)
 
@@ -497,5 +503,73 @@ class AppStoreTest {
         again.run { throw HubException.Offline() }
         assertFalse(again.isDone)
         assertNotNull(again.problem)
+    }
+
+    /** A phone whose boards are shared with this store, and the store itself. */
+    private suspend fun sharedWithAnother(mailboxes: TestMailboxes, store: AppStore): TestPhone {
+        val other = TestPhone(folder.newFolder(), connect = mailboxes::mailbox)
+        other.sync.prepareToAdd()
+        val device = DeviceKeys.make()
+        store.devices.join(other.sync.add(device.card), device)
+        return other
+    }
+
+    private fun storeWith(mailboxes: TestMailboxes) = AppStore(
+        ConnectionStore(values, secrets), BoardCache(folder.root), identities,
+        DeviceSync(boardsIn(boards.root), boards.root.resolve("devices"), MemoryDeviceKeys(), connect = mailboxes::mailbox),
+        values, background, Dispatchers.Unconfined, retryMillis = 20,
+    )
+
+    @Test
+    fun aBoardFromAnotherDeviceShowsUpAndGoesAgain() = runBlocking {
+        val mailboxes = TestMailboxes()
+        val store = storeWith(mailboxes)
+        store.restore()
+        val other = sharedWithAnother(mailboxes, store)
+        assertNull(store.selected)
+        val board = other.start("Kitchen")
+        other.add("Paint", "Kitchen")
+        repeat(2) {
+            other.sync.syncOnce()
+            store.devices.syncOnce()
+        }
+        waitFor { store.tickets.isNotEmpty() }
+        assertEquals("Kitchen", store.selected?.name)
+        assertEquals(listOf("Paint"), store.tickets.map { it.title })
+
+        // An edit on the other device shows without opening the board again.
+        other.add("Tiles", "Kitchen")
+        other.sync.syncOnce()
+        store.devices.syncOnce()
+        waitFor { store.tickets.size == 2 }
+
+        other.delete(board)
+        other.sync.syncOnce()
+        store.devices.syncOnce()
+        waitFor { store.boardsOnThisDevice.isEmpty() && store.selected == null }
+    }
+
+    @Test
+    fun deletingABoardHereDeletesItOnTheOtherDevice() = runBlocking {
+        val mailboxes = TestMailboxes()
+        val store = storeWith(mailboxes)
+        store.restore()
+        val other = sharedWithAnother(mailboxes, store)
+        store.open(store.startBoard("Garden", "GA"))
+        waitFor { store.selected?.name == "Garden" }
+        repeat(2) {
+            store.devices.syncOnce()
+            other.sync.syncOnce()
+        }
+        assertEquals(listOf("Garden"), other.names)
+        store.deleteBoard()
+        store.devices.syncOnce()
+        other.sync.syncOnce()
+        assertTrue(other.names.isEmpty())
+    }
+
+    private suspend fun waitFor(isTrue: () -> Boolean) {
+        repeat(200) { if (!isTrue()) delay(10) }
+        assertTrue(isTrue())
     }
 }

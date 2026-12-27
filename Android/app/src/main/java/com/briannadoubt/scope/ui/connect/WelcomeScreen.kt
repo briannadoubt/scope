@@ -33,7 +33,7 @@ import com.briannadoubt.scope.ui.EmptyState
 import com.briannadoubt.scope.ui.ErrorNote
 import com.briannadoubt.scope.ui.FormDialog
 
-/** Shown until there is a board: start one on this device, or open a hub's. */
+/** Shown until there is a board: start one on this device, get those on another one, or open a hub's. */
 @Composable
 fun WelcomeScreen(store: AppStore, onConnect: () -> Unit) {
     var isStarting by rememberSaveable { mutableStateOf(false) }
@@ -45,7 +45,8 @@ fun WelcomeScreen(store: AppStore, onConnect: () -> Unit) {
             // A saved hub that couldn't be opened says why here.
             store.hubProblem?.let { ErrorNote(it) }
             Button({ isStarting = true }, Modifier.fillMaxWidth()) { Text("Start a board") }
-            OutlinedButton(onConnect, Modifier.fillMaxWidth()) { Text("Connect to a hub") }
+            OutlinedButton({ store.addDevice(letsIn = false) }, Modifier.fillMaxWidth()) { Text("I have Scope on another device") }
+            TextButton(onConnect, Modifier.fillMaxWidth()) { Text("Connect to a hub") }
         }
     }
     if (isStarting) StartBoardDialog(store, store::open) { isStarting = false }
