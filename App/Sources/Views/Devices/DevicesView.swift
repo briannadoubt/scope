@@ -64,7 +64,7 @@ private struct DevicesRequests: ViewModifier {
                 Button("Remove", role: .destructive) {
                     attempt {
                         try await Owner.check()
-                        try sync.remove(member.id)
+                        try await sync.remove(member.id)
                     }
                 }
             } message: { _ in
