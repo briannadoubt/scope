@@ -1,7 +1,8 @@
 # Locked sync format, version 1
 
 How a board's changes are locked before they leave a device, and who can open them.
-The JavaScript (`src/locked-board.js`) and Swift (`App/Sources/Local/LockedBoard.swift`)
+The JavaScript (`src/locked-board.js`), Swift (`App/Sources/Local/LockedBoard.swift`)
+and Kotlin (`Android/app/src/main/java/com/briannadoubt/scope/local/LockedBoard.kt`)
 versions follow this and are checked by the same files in `test/locked-sync/`.
 The app sends them through a [mailbox](mailbox.md), to the devices on
 [the person's list](your-devices.md). Nobody outside the project has reviewed this.

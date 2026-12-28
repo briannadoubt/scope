@@ -25,18 +25,21 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewKanban
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -76,6 +79,10 @@ import com.briannadoubt.scope.store.AppStore
 import com.briannadoubt.scope.store.KeyValues
 import com.briannadoubt.scope.ui.board.BoardScreen
 import com.briannadoubt.scope.ui.connect.ConnectScreen
+import com.briannadoubt.scope.ui.connect.StartBoardDialog
+import com.briannadoubt.scope.ui.connect.WelcomeScreen
+import com.briannadoubt.scope.ui.devices.AddDeviceDialog
+import com.briannadoubt.scope.ui.devices.OwnerCheck
 import com.briannadoubt.scope.ui.graph.GraphScreen
 import com.briannadoubt.scope.ui.ticket.DiscardDialog
 import com.briannadoubt.scope.ui.ticket.OpenTicket
@@ -90,17 +97,24 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 @Composable
 fun ScopeRoot(store: AppStore, pairing: Pairing, preferences: KeyValues) {
+    var isConnecting by rememberSaveable { mutableStateOf(false) }
+    // Keeps the open tab and ticket while another screen is on top.
+    val saved = rememberSaveableStateHolder()
+    val connect = { isConnecting = true }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
             !store.isReady -> Unit
-            store.client == null -> ConnectScreen(store, pairing)
-            else -> Tabs(store, preferences)
+            isConnecting -> ConnectScreen(store, pairing) { isConnecting = false }
+            store.client == null && store.boardsOnThisDevice.isEmpty() -> WelcomeScreen(store, connect)
+            else -> saved.SaveableStateProvider("tabs") { Tabs(store, preferences, connect) }
         }
+        store.adding?.let { AddDeviceDialog(it, store::stopAdding) }
+        OwnerCheck(store.owner)
     }
 }
 
 @Composable
-private fun Tabs(store: AppStore, preferences: KeyValues) {
+private fun Tabs(store: AppStore, preferences: KeyValues, onConnect: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.Board) }
     val saved = rememberSaveableStateHolder()
     val offline = store.offlineMessage()
@@ -108,8 +122,10 @@ private fun Tabs(store: AppStore, preferences: KeyValues) {
     val onBoard = rememberSaveable(saver = OpenTicket.saver) { OpenTicket() }
     val onGraph = rememberSaveable(saver = OpenTicket.saver) { OpenTicket() }
     val hasEdits = onBoard.hasEdits || onGraph.hasEdits
-    var nextBoard by remember { mutableStateOf<Workspace?>(null) }
-    val onSwitch = { board: Workspace -> if (hasEdits && board.id != store.selected?.id) nextBoard = board else store.open(board) }
+    // What would close a ticket with unsaved edits, until the user agrees.
+    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val leave = { next: () -> Unit -> if (hasEdits) leaving = next else next() }
+    val onSwitch = { board: Workspace -> if (board.id != store.selected?.id) leave { store.open(board) } }
     LaunchedEffect(store.selected?.id) {
         onBoard.follow(store.selected?.id)
         onGraph.follow(store.selected?.id)
@@ -143,18 +159,18 @@ private fun Tabs(store: AppStore, preferences: KeyValues) {
                         Tab.Graph -> GraphScreen(store, onGraph, preferences, onSwitch)
                         Tab.Overview -> OverviewScreen(store, onSwitch)
                         Tab.History -> HistoryScreen(store, onSwitch)
-                        Tab.Settings -> SettingsScreen(store, hasEdits, onSwitch)
+                        Tab.Settings -> SettingsScreen(store, hasEdits, onSwitch) { leave(onConnect) }
                     }
                 }
             }
         }
     }
-    nextBoard?.let { board ->
-        DiscardDialog(onKeep = { nextBoard = null }) {
+    leaving?.let { next ->
+        DiscardDialog(onKeep = { leaving = null }) {
             onBoard.stopEditing()
             onGraph.stopEditing()
-            nextBoard = null
-            store.open(board)
+            leaving = null
+            next()
         }
     }
 }
@@ -162,6 +178,7 @@ private fun Tabs(store: AppStore, preferences: KeyValues) {
 private fun AppStore.offlineMessage(): String? {
     val saved = savedCopyDate
     return when {
+        selected?.isOnThisDevice == true || client == null -> null
         isOnline -> error?.takeIf { saved != null }
         saved == null -> "Offline. Reconnecting…"
         else -> "Offline. Read-only copy from ${saved.shortText()}."
@@ -195,11 +212,12 @@ private tailrec fun Context.findActivity(): Activity? = this as? Activity ?: (th
 @Composable
 fun BoardMenu(store: AppStore, onSwitch: (Workspace) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    var isStarting by rememberSaveable { mutableStateOf(false) }
     val board = store.selected
     Box {
         TextButton({ open = true }, Modifier.semantics { contentDescription = "Switch board" }) {
             if (board != null) {
-                BoardPlaceIcon(store.isOnlineBoard(board))
+                BoardPlaceIcon(store, board)
                 board.key?.takeIf { it.isNotEmpty() }?.let { Tag(it, Modifier.padding(start = 8.dp), mono = true) }
             }
             Text(
@@ -211,7 +229,7 @@ fun BoardMenu(store: AppStore, onSwitch: (Workspace) -> Unit) {
         }
         DropdownMenu(open, { open = false }, Modifier.selectableGroup()) {
             val (online, local) = store.workspaces.partition(store::isOnlineBoard)
-            listOf("Online" to online, "On the hub's computer" to local).filter { it.second.isNotEmpty() }.forEach { (title, boards) ->
+            listOf("On this device" to store.boardsOnThisDevice, "Online" to online, "On the hub's computer" to local).filter { it.second.isNotEmpty() }.forEach { (title, boards) ->
                 Text(
                     title, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -219,19 +237,29 @@ fun BoardMenu(store: AppStore, onSwitch: (Workspace) -> Unit) {
                 boards.forEach { item ->
                     DropdownMenuItem(
                         text = { Text(item.displayName) },
-                        leadingIcon = { BoardPlaceIcon(store.isOnlineBoard(item)) },
+                        leadingIcon = { BoardPlaceIcon(store, item) },
                         trailingIcon = { if (item.id == board?.id) Icon(Icons.Outlined.Check, "Open now") },
                         onClick = { open = false; onSwitch(item) },
                     )
                 }
             }
+            if (store.allBoards.isNotEmpty()) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            DropdownMenuItem(
+                text = { Text("New board") },
+                leadingIcon = { Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)) },
+                onClick = { open = false; isStarting = true },
+            )
         }
     }
+    if (isStarting) StartBoardDialog(store, onSwitch) { isStarting = false }
 }
 
 @Composable
-private fun BoardPlaceIcon(online: Boolean) = Icon(
-    if (online) Icons.Outlined.Cloud else Icons.Outlined.Computer,
-    if (online) "Online board" else "Board on the hub's computer",
-    Modifier.size(18.dp),
-)
+private fun BoardPlaceIcon(store: AppStore, board: Workspace) {
+    val (icon, text) = when {
+        board.isOnThisDevice -> Icons.Outlined.Smartphone to "Board on this device"
+        store.isOnlineBoard(board) -> Icons.Outlined.Cloud to "Online board"
+        else -> Icons.Outlined.Computer to "Board on the hub's computer"
+    }
+    Icon(icon, text, Modifier.size(18.dp))
+}

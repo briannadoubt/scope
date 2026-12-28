@@ -10,9 +10,10 @@
   Nobody can do that without it, including whoever runs the mailbox.
 - **Export a board** as a document that opens without Scope.
 - **Android app** in `Android/`, matching the iOS app. Build it from source for now.
+  It works by itself too: start a board and it is kept on the device, without a hub.
 - **A locked mailbox** (`scope mailbox`) where a board's devices will leave changes for
   each other. It can't open them, and anyone can run one.
-- **Add a device with a QR code.** Every board is then on all your Apple devices, now and
+- **Add a device with a QR code.** Every board is then on all your iPhones, iPads, Macs and Android devices, now and
   later, without an account. Both show the same emoji before anything is shared, changes
   are locked before they leave, and a device can be removed again.
 - **Invite-only hubs.** Set `SCOPE_SIGNUPS=invite` and new people need an invite to

@@ -1,6 +1,12 @@
 package com.briannadoubt.scope
 
 import androidx.compose.runtime.snapshots.Snapshot
+import com.briannadoubt.scope.local.BoardException
+import com.briannadoubt.scope.local.DeviceKeys
+import com.briannadoubt.scope.local.DeviceSync
+import com.briannadoubt.scope.local.TestMailboxes
+import com.briannadoubt.scope.local.TestPhone
+import com.briannadoubt.scope.model.CreateTicket
 import com.briannadoubt.scope.model.TicketUpdate
 import com.briannadoubt.scope.net.HubEvent
 import com.briannadoubt.scope.net.HubException
@@ -42,6 +48,7 @@ import java.util.concurrent.TimeUnit
 
 class AppStoreTest {
     @get:Rule val folder = TemporaryFolder()
+    @get:Rule val boards = TemporaryFolder()
     private val server = MockWebServer()
     private val values = MemoryValues()
     private val secrets = MemorySecrets()
@@ -90,7 +97,9 @@ class AppStoreTest {
         server.close()
     }
 
-    private fun newStore() = AppStore(ConnectionStore(values, secrets), BoardCache(folder.root), identities, background, Dispatchers.Unconfined, retryMillis = 20)
+    private fun newStore() = AppStore(ConnectionStore(values, secrets), BoardCache(folder.root), identities, devices(), values, background, Dispatchers.Unconfined, retryMillis = 20)
+
+    private fun devices() = DeviceSync(boardsIn(boards.root), boards.root.resolve("devices"), MemoryDeviceKeys(), connect = { _, _ -> error("No mailbox here") })
 
     private fun connection(workspace: String? = null) = SavedConnection(server.url("/").toString(), "sk_secret", workspace)
 
@@ -367,6 +376,118 @@ class AppStoreTest {
     }
 
     @Test
+    fun boardsWorkWithoutAHub() = runBlocking {
+        val store = relaunch()
+        assertTrue(store.isReady && store.allBoards.isEmpty())
+        store.select(store.startBoard("Trip", "TRIP"))
+        assertTrue(store.canEdit)
+        val made = store.createTicket(CreateTicket("Book a train", status = "todo"))
+        store.createTicket(CreateTicket("Pack"))
+        store.updateTicket(made.id, TicketUpdate(title = "Book the night train"))
+        store.moveTicket(made.id, "done")
+        assertEquals(listOf(made.id), store.search("night").map { it.id })
+        store.deleteTicket("TRIP-2")
+        assertEquals(listOf("Book the night train" to "done"), store.tickets.map { it.title to it.status })
+        assertEquals(listOf("status", "title"), store.loadHistory().entries.map { it.field })
+        assertThrows(BoardException.NoTitle::class.java) { runBlocking { store.createTicket(CreateTicket(" ")) } }
+        assertNull(store.error)
+        store.hasNetwork = false
+        assertTrue(store.canEdit)
+
+        val again = relaunch()
+        assertEquals("Trip", again.selected?.displayName)
+        assertEquals(store.tickets, again.tickets)
+        assertEquals(emptyList<String>(), requests)
+    }
+
+    @Test
+    fun boardsHereStayWhenAHubIsConnectedLostAndDisconnected() = runBlocking {
+        val store = newStore()
+        store.select(store.startBoard("Trip", "TRIP"))
+        store.createTicket(CreateTicket("Pack"))
+        offline = true
+        assertThrows(java.io.IOException::class.java) { runBlocking { store.connect(connection()) } }
+        assertEquals("Trip", store.selected?.name)
+        offline = false
+        store.connect(connection())
+        assertEquals("connecting shows the hub's boards", "Garden", store.selected?.name)
+        assertEquals(listOf("Trip", "Garden", "Shed"), store.allBoards.map { it.displayName })
+        assertFalse(store.isOnlineBoard(store.boardsOnThisDevice.single()))
+
+        store.select(store.boardsOnThisDevice.single())
+        offline = true
+        val later = relaunch()
+        later.loadWorkspaces()
+        assertEquals("Trip", later.selected?.name)
+        assertEquals(listOf("Pack"), later.tickets.map { it.title })
+        assertTrue(later.canEdit)
+        assertFalse(later.isOnline)
+        assertNull("the hub's troubles are nothing to this board", later.error)
+        assertNotNull(later.hubProblem)
+        requests.clear()
+        later.updateTicket("TRIP-1", TicketUpdate(status = "done"))
+        assertEquals(emptyList<String>(), requests)
+
+        later.disconnect()
+        assertEquals("Trip", later.selected?.name)
+        assertEquals("done", later.tickets.single().status)
+        assertEquals("done", relaunch().tickets.single().status)
+    }
+
+    @Test
+    fun theHubIsStillCheckedWhileABoardHereIsOpen() {
+        val store = runBlocking { signIn("t1") }
+        runBlocking { store.select(store.startBoard("Trip", "TRIP")) }
+        live(store) {
+            until("connected") { store.isOnline }
+            offline = true
+            until("the hub is gone") { !store.isOnline }
+            assertTrue(store.canEdit && store.error == null)
+            offline = false
+            until("the hub is back") { store.isOnline && store.hubProblem == null }
+            assertEquals("Trip", store.selected?.name)
+        }
+    }
+
+    @Test
+    fun theHubsBoardOpenLastIsOpenedAgainNextToBoardsHere() = runBlocking {
+        val store = signIn("t2")
+        store.select(store.startBoard("Trip", "TRIP"))
+        store.select(store.workspaces[1])
+        assertEquals("Shed", relaunch().selected?.displayName)
+        store.disconnect()
+        assertEquals("Trip", store.selected?.displayName)
+    }
+
+    @Test
+    fun deletingTheLastBoardGoesBackToTheStart() = runBlocking {
+        val store = newStore()
+        store.select(store.startBoard("One", "ONE"))
+        store.select(store.startBoard("Two", "TWO"))
+        store.renameBoard("Second")
+        assertEquals("Second", store.selected?.displayName)
+        assertEquals(listOf("One", "Second"), store.boardsOnThisDevice.map { it.displayName })
+        store.deleteBoard()
+        assertEquals("One", store.selected?.displayName)
+        store.deleteBoard()
+        assertTrue(store.selected == null && store.tickets.isEmpty() && store.allBoards.isEmpty())
+        assertTrue(relaunch().allBoards.isEmpty())
+        assertTrue(boards.root.walk().none { it.isFile })
+    }
+
+    @Test
+    fun aBoardFromANewerVersionSaysSoAndIsLeftAlone() = runBlocking<Unit> {
+        val store = newStore()
+        val board = store.startBoard("Trip", "TRIP")
+        val file = boardFolder(boards.root, board.id).changes
+        file.appendText("""{"v":4,"id":"01KDFX00000000000000000009"}""" + "\n")
+        val again = relaunch()
+        assertFalse(again.canEdit)
+        assertTrue(again.error!!, "Update the app" in again.error!!)
+        assertThrows(BoardException.NewerVersion::class.java) { runBlocking { again.createTicket(CreateTicket("New")) } }
+    }
+
+    @Test
     fun aTaskOutlivesTheScreenThatStartedIt() = runBlocking {
         val store = signIn()
         val reply = CompletableDeferred<Unit>()
@@ -382,5 +503,73 @@ class AppStoreTest {
         again.run { throw HubException.Offline() }
         assertFalse(again.isDone)
         assertNotNull(again.problem)
+    }
+
+    /** A phone whose boards are shared with this store, and the store itself. */
+    private suspend fun sharedWithAnother(mailboxes: TestMailboxes, store: AppStore): TestPhone {
+        val other = TestPhone(folder.newFolder(), connect = mailboxes::mailbox)
+        other.sync.prepareToAdd()
+        val device = DeviceKeys.make()
+        store.devices.join(other.sync.add(device.card), device)
+        return other
+    }
+
+    private fun storeWith(mailboxes: TestMailboxes) = AppStore(
+        ConnectionStore(values, secrets), BoardCache(folder.root), identities,
+        DeviceSync(boardsIn(boards.root), boards.root.resolve("devices"), MemoryDeviceKeys(), connect = mailboxes::mailbox),
+        values, background, Dispatchers.Unconfined, retryMillis = 20,
+    )
+
+    @Test
+    fun aBoardFromAnotherDeviceShowsUpAndGoesAgain() = runBlocking {
+        val mailboxes = TestMailboxes()
+        val store = storeWith(mailboxes)
+        store.restore()
+        val other = sharedWithAnother(mailboxes, store)
+        assertNull(store.selected)
+        val board = other.start("Kitchen")
+        other.add("Paint", "Kitchen")
+        repeat(2) {
+            other.sync.syncOnce()
+            store.devices.syncOnce()
+        }
+        waitFor { store.tickets.isNotEmpty() }
+        assertEquals("Kitchen", store.selected?.name)
+        assertEquals(listOf("Paint"), store.tickets.map { it.title })
+
+        // An edit on the other device shows without opening the board again.
+        other.add("Tiles", "Kitchen")
+        other.sync.syncOnce()
+        store.devices.syncOnce()
+        waitFor { store.tickets.size == 2 }
+
+        other.delete(board)
+        other.sync.syncOnce()
+        store.devices.syncOnce()
+        waitFor { store.boardsOnThisDevice.isEmpty() && store.selected == null }
+    }
+
+    @Test
+    fun deletingABoardHereDeletesItOnTheOtherDevice() = runBlocking {
+        val mailboxes = TestMailboxes()
+        val store = storeWith(mailboxes)
+        store.restore()
+        val other = sharedWithAnother(mailboxes, store)
+        store.open(store.startBoard("Garden", "GA"))
+        waitFor { store.selected?.name == "Garden" }
+        repeat(2) {
+            store.devices.syncOnce()
+            other.sync.syncOnce()
+        }
+        assertEquals(listOf("Garden"), other.names)
+        store.deleteBoard()
+        store.devices.syncOnce()
+        other.sync.syncOnce()
+        assertTrue(other.names.isEmpty())
+    }
+
+    private suspend fun waitFor(isTrue: () -> Boolean) {
+        repeat(200) { if (!isTrue()) delay(10) }
+        assertTrue(isTrue())
     }
 }
