@@ -13,6 +13,7 @@ export const AGENT_PROTOCOL_FEATURES = Object.freeze({
   crashSafeRequestFence: true,
   optimisticRevision: true,
   atomicEventTransactions: true,
+  localEventPacks: true,
   batchAssertions: true,
   doctor: true,
   readiness: true,
