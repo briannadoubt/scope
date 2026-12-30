@@ -39,6 +39,20 @@
 - **iOS:** the offline banner no longer covers the title bar, and a ticket's type is
   no longer shown as editable, since changing it was never saved.
 
+## 0.11.1
+
+### Fixed
+
+- Repeated session starts refresh presence locally. They preserve the agent’s
+  status and expiry interval without adding an event for every renewal.
+- Moving a project to local storage now creates a smaller, verified backup
+  and refuses to overwrite a different history.
+- Preview duplicate cleanup with `scope events prune-local`. Applying a plan
+  saves a recoverable snapshot before removing any files.
+- Large offline boards can use `scope events pack` and `scope events unpack`.
+  Existing boards keep their current layout. Check every local reader for
+  support before packing. See [local maintenance](docs/local-maintenance.md).
+
 ## 0.11.0
 
 ### Added

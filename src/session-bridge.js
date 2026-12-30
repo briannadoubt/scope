@@ -21,7 +21,7 @@ import {
   listInbox,
   registerAgent,
 } from './agent-mailbox.js';
-import { parseDuration, releaseLease } from './agent-runtime.js';
+import { releaseLease } from './agent-runtime.js';
 import { ScopeCliError } from './protocol.js';
 import { onlineBoard } from './remote-config.js';
 import { openWorkspaceDb } from './workspace-open.js';
@@ -269,6 +269,22 @@ function releaseAgentLeases(db, agentId, now) {
   }));
 }
 
+function presenceTtlMs(agent) {
+  return Date.parse(agent.expiresAt) - Date.parse(agent.lastSeenAt);
+}
+
+// Automatic liveness is local, disposable state. Keep the declared TTL and
+// never undo a concurrent sign-out, heartbeat or change of expiry.
+function refreshLocalPresence(db, agent, timestamp) {
+  const ttl = presenceTtlMs(agent);
+  if (!(ttl > 0) || timestamp.getTime() <= Date.parse(agent.lastSeenAt)) return;
+  db.prepare(`UPDATE agent_registry SET last_seen_at=?, expires_at=?
+    WHERE agent_id=? AND status=? AND last_seen_at=? AND expires_at=?`).run(
+    timestamp.toISOString(), new Date(timestamp.getTime() + ttl).toISOString(),
+    agent.agentId, agent.declaredStatus, agent.lastSeenAt, agent.expiresAt,
+  );
+}
+
 /**
  * Register or renew an automatically managed provider session. The provider
  * session id is used only to find and write the private bridge binding; it is
@@ -301,15 +317,19 @@ export function startSessionLifecycle({
   const agentId = identity?.agentId || automaticAgentId(normalizedProvider, random);
   const timestamp = now();
   const current = getAgent(db, agentId, { now: timestamp });
-  const presence = current
-    ? heartbeatAgent(db, agentId, { status: 'online', ttl: PRESENCE_TTL, now: timestamp, actor: agentId })
-    : registerAgent(db, agentId, {
-        provider: registryProvider(normalizedProvider),
-        status: 'online',
-        ttl: PRESENCE_TTL,
-        now: timestamp,
-        actor: agentId,
-      });
+  let presence;
+  if (!current) {
+    presence = registerAgent(db, agentId, {
+      provider: registryProvider(normalizedProvider),
+      status: 'online', ttl: PRESENCE_TTL, now: timestamp, actor: agentId,
+    });
+  } else if (existing?.lifecycleManaged && current.status !== 'offline') {
+    // Hosts also fire SessionStart during context compaction and clear.
+    refreshLocalPresence(db, current, timestamp);
+    presence = getAgent(db, agentId, { now: timestamp });
+  } else {
+    presence = heartbeatAgent(db, agentId, { status: 'online', ttl: PRESENCE_TTL, now: timestamp, actor: agentId });
+  }
   const binding = bindSession({
     scopeDir,
     agentId,
@@ -672,7 +692,10 @@ export class SessionBridgeRunner {
     const timestamp = this.now();
     const agent = getAgent(db, binding.agentId, { now: timestamp });
     if (!agent || agent.declaredStatus === 'offline') return;
-    if (timestamp.getTime() - Date.parse(agent.lastSeenAt) < PRESENCE_RENEW_MS) return;
+    const ttl = presenceTtlMs(agent);
+    if (!(ttl > 0)) return;
+    const age = timestamp.getTime() - Date.parse(agent.lastSeenAt);
+    if (age < Math.min(PRESENCE_RENEW_MS, ttl / 2)) return;
     // Only re-check the private binding when a renewal is actually due.
     const stillBound = readBridgeConfig({ path: this.paths.config }).bindings.some((item) =>
       bindingKey(item.scopeDir, item.agentId) === bindingKey(binding.scopeDir, binding.agentId)
@@ -680,14 +703,7 @@ export class SessionBridgeRunner {
       && item.lifecycleManaged
     );
     if (!stillBound) return;
-    // Automatic liveness is local, disposable state. Replay may discard it,
-    // and the next tick renews it. Explicit lifecycle changes remain events.
-    // A concurrent sign-out or newer heartbeat must win.
-    db.prepare(`UPDATE agent_registry SET last_seen_at=?, expires_at=?
-      WHERE agent_id=? AND status=? AND last_seen_at=?`).run(
-      timestamp.toISOString(), new Date(timestamp.getTime() + parseDuration(PRESENCE_TTL)).toISOString(),
-      binding.agentId, agent.declaredStatus, agent.lastSeenAt,
-    );
+    refreshLocalPresence(db, agent, timestamp);
   }
 
   async processBinding(binding) {

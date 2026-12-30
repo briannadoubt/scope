@@ -53,18 +53,23 @@ agent-registration or heartbeat events.
 
 The `SessionStart` handler registers (or renews) the random identity, writes the
 private binding, and ensures one machine-local bridge runner exists. The runner
-renews lifecycle-managed presence once per minute with a two-minute TTL and
+renews lifecycle-managed presence once per minute with a default two-minute TTL and
 delivers pending addressed messages by resuming the bound provider session. It
 checks Scope's private binding state; it does not inspect provider transcript or
 session directories. A runner started automatically by a lifecycle hook exits
 after the last private session binding is removed and clears its heartbeat, so a
 later session can start a fresh runner immediately.
 
-The runner refreshes timestamps in the local SQLite cache. Automatic renewals
-preserve busy and away status and leave the event log and workspace revision
-unchanged. Replaying the log can discard these timestamps. The next poll
-refreshes any overdue presence for a still-bound session. Explicit registration,
-heartbeat commands and session end remain durable events.
+The runner and repeated `SessionStart` hooks for an already active, managed
+session refresh timestamps in the local SQLite cache. This includes hooks
+triggered by context compaction. Automatic renewals preserve busy or away
+status, capabilities, metadata and the declared TTL, leaving the event log and
+workspace revision unchanged. For a shorter positive TTL the runner checks
+for renewal halfway through it. A zero TTL disables runner renewal.
+Replaying the log can discard local timestamps. The next poll refreshes
+overdue presence for a still-bound session unless explicitly signed out.
+Registration, explicit heartbeat commands, session end and a session start
+after unbinding, sign-out or expiry remain durable events.
 
 Provider executables are resolved from an explicit `SCOPE_CODEX_BIN` or
 `SCOPE_CLAUDE_BIN` override, the bridge daemon's `PATH`, and standard

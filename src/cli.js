@@ -79,8 +79,11 @@ import {
   ensureWorkspaceStorageConfig,
   migrateEventsToGit,
   migrateEventsToLocal,
+  packLocalEvents,
+  unpackLocalEvents,
   storageStatus,
 } from './workspace-storage.js';
+import { extractLocalHistory, pruneLocal } from './local-maintenance.js';
 import {
   getWorkspace,
   setWorkspace,
@@ -182,10 +185,10 @@ function openOrDie() {
   return openWorkspaceDb(dir);
 }
 
-function out(cmd, data, formatter, { compact = false } = {}) {
+function out(cmd, data, formatter, { compact = false, machine = false } = {}) {
   const opts = cmd.optsWithGlobals();
   if (opts.json) {
-    const scopeDir = findScopeDir();
+    const scopeDir = machine ? null : findScopeDir();
     const command = commandPath(cmd);
     const meta = {
       command,
@@ -558,6 +561,10 @@ export function buildProgram() {
     const global = actionCommand.optsWithGlobals();
     const scopeDir = findScopeDir();
     const command = commandPath(actionCommand);
+    if (['events prune-local', 'events extract-local', 'events pack', 'events unpack'].includes(command)
+        && (global.requestId || global.ifRevision)) {
+      fail('Local maintenance does not accept --request-id or --if-revision.');
+    }
     const operation = operationForCommand(command);
     const online = operation && scopeDir ? onlineBoard(scopeDir) : null;
     if (online) {
@@ -2271,6 +2278,46 @@ export function buildProgram() {
   const events = program
     .command('events')
     .description('Inspect or migrate the Scope event-log storage mode.');
+
+  for (const [name, convert] of [['pack', packLocalEvents], ['unpack', unpackLocalEvents]]) {
+    events.command(name)
+      .description(name === 'pack'
+        ? 'Consolidate an offline local log. All readers must support event packs.'
+        : 'Restore individual JSON files before using older readers or Git storage.')
+      .option('--apply', 'convert this offline board (default is a dry run)')
+      .option('--dry-run', 'preview only')
+      .action((opts, cmd) => {
+        const scopeDir = findScopeDir();
+        if (!scopeDir) fail('No .scope/ directory found.');
+        if (opts.apply && opts.dryRun) fail('Use either --apply or --dry-run.');
+        const result = convert(scopeDir, { dryRun: !opts.apply });
+        out(cmd, result, r => `${r.dryRun ? 'Dry run' : 'Applied'} ${name} for ${r.eventCount} events, ${r.beforeFiles} → ${r.afterFiles} files.\n` +
+          (name === 'pack' ? 'Older clients require unpacking first. Use --apply only offline with compatible readers.' : r.directory));
+      });
+  }
+
+  events.command('prune-local <workspaceId>')
+    .description('Verify local migration copies and replay. Preserve compressed recovery before removing exact copies.')
+    .requiredOption('--key <key>', 'expected board key')
+    .option('--duplicates <name>', 'additional quarantined duplicate-events folder under ~/.scope')
+    .option('--renewals', 'also compact superseded bridge heartbeats on a quiet board')
+    .option('--dry-run', 'preview only (default)')
+    .option('--apply <plan>', 'apply the exact digest from a dry run')
+    .action((id, opts, cmd) => {
+      if (opts.apply && opts.dryRun) fail('Use either --apply or --dry-run.');
+      const result = pruneLocal(id, opts);
+      out(cmd, result, r => `${r.key} (${r.id}) ${r.dryRun ? 'dry run' : 'verified'}\n` +
+        `${r.duplicates} backup copies, ${r.renewals} renewals, ${r.kept.length} unmatched files kept.\n` +
+        (r.dryRun ? `To apply this plan, repeat with --apply ${r.plan}` : r.recovery || 'No changes.'),
+        { machine: true });
+    });
+
+  events.command('extract-local <archive> <destination>')
+    .description('Verify and extract a recovery snapshot into a new directory, leaving live boards untouched.')
+    .action((archive, destination, opts, cmd) => {
+      const result = extractLocalHistory(archive, destination);
+      out(cmd, result, r => `Verified ${r.eventCount} events for ${r.key} in ${r.directory}`, { machine: true });
+    });
 
   events
     .command('status')

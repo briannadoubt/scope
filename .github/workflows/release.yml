@@ -222,6 +222,9 @@ jobs:
             ```
 
   deploy:
+    # This CLI-only maintenance release predates the hub's invite-only policy.
+    # A deploy from this tag would roll that policy back.
+    if: github.ref != 'refs/tags/v0.11.1'
     name: Deploy hosted hub
     needs: release
     permissions:
