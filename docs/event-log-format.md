@@ -134,7 +134,7 @@ Git-carried events remain available with `scope init --git-events` or
   events/             # SOURCE OF TRUTH — tracked / synced in git-events mode
 ```
 
-**One event per file** is the load-bearing decision. Because each filename is a
+**One event per file** is the default for new writes. Because each filename is a
 globally-unique ULID, two peers appending concurrently *never write the same
 path*. A merge — whether via `git pull`, iCloud, or Syncthing — only ever adds
 new files. There is no line-level conflict to resolve and no partial-write
@@ -142,11 +142,55 @@ corruption of a shared append target. (A single append-only NDJSON log was
 considered and rejected for exactly this reason: concurrent appends collide on
 the same bytes.)
 
-Each file contains exactly one event object (pretty-printed is fine; it's small
-and diff-friendly). Writes are atomic: write to `events/.<id>.json.tmp`, then
-`rename()` into place, so a reader or a sync daemon never observes a half-written
-event. The file and containing directory are fsynced before the cache
-transaction commits, making the log authoritative across process or power loss.
+Each loose file contains exactly one event object. Scope writes and flushes a
+private temporary file, links it atomically at `events/<id>.json` without
+overwriting an existing event, and removes the temporary name. Scope flushes
+the containing directory before committing the cache transaction.
+
+### Optional local event packs
+
+Packing combines small local files without changing event data or revision.
+Keep ordinary loose files when a board is open in an older CLI, bridge,
+plugin, hub, or other process. Every reader of the **local directory** must
+advertise `features.localEventPacks` in `scope --json capabilities`.
+Event version 3 alone does not indicate support.
+Never pack Git-carried events or file-synced directories.
+
+Run maintenance offline from the project directory. Keep a separate backup.
+
+```sh
+scope doctor
+scope events pack             # preview only
+scope events pack --apply     # convert after checking all readers
+scope doctor
+```
+
+New writes remain ordinary JSON files. Repeat the pack command to fold those
+files into the baseline. To return to older clients or move to Git storage,
+preview with `scope events unpack`, then run `scope events unpack --apply`
+and `scope doctor` with the pack-aware CLI before switching readers.
+Allow enough free space for both representations during conversion.
+
+- `events/scope-pack.json` holds a gzip-compressed JSON array of original
+  UTF-8 file contents, base64-encoded with a SHA-256 checksum. It includes
+  transaction markers and incomplete members. Visibility still depends on
+  the complete transaction. `events/scope-pack-required.json` guards against
+  accidentally opening only the loose tail if the baseline goes missing.
+  Both files carry an initialization hint and an unsupported event version
+  so legacy readers skip backfill and stop before replay. Neither header is
+  a domain event. Back up the **whole** events directory.
+- Storage conversion holds the local SQLite writer lock. It verifies each
+  staged and published event against the original bytes before retiring
+  matching loose files. Unpack verifies the restored files before removing
+  the baseline. Later appends stay in the directory. When both copies are
+  present, readers count each identical event once. A mismatch stops replay.
+- After an interruption, rerun the same command or unpack. If verification
+  fails, preserve all files and check the backup before continuing. Never
+  remove a guard or baseline by hand. Sync sends the original events in
+  canonical order, with the same IDs, request metadata and revision as before.
+
+For verified migration backups, historical heartbeat cleanup and offline
+extraction, see [local maintenance](local-maintenance.md).
 
 ## Atomic transactions
 

@@ -1,10 +1,11 @@
 /**
- * Event store — the append-only, one-file-per-event log on disk
+ * Event store — the append-only log on disk
  * (docs/event-log-format.md, SCP-108).
  *
- * Each event lives at `<resolved-events-dir>/<ulid>.json`. The resolved dir is
+ * New events land at `<resolved-events-dir>/<ulid>.json`. The resolved dir is
  * either machine-local storage (default) or `.scope/events` in git-events mode.
- * Writes are atomic (tmp + rename) so a concurrent reader or sync daemon never
+ * Local logs can also have an immutable baseline (event-pack.js).
+ * Writes are atomic (tmp + link) so a concurrent reader or sync daemon never
  * sees a half-written event. Because filenames are globally-unique ULIDs, two
  * replicas appending concurrently never touch the same path — a merge is pure
  * union of files, with nothing to conflict on.
@@ -18,9 +19,6 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  renameSync,
-  statSync,
-  writeFileSync,
 } from 'node:fs';
 import { dirname, join, basename, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -33,6 +31,7 @@ import {
 } from './event-schema.js';
 import { ulid } from './ulid.js';
 import { workspaceEventsDir } from './workspace-storage.js';
+import { GUARD, PACK, publishEventFile, withEventPack } from './event-pack.js';
 
 export const EVENTS_DIR_NAME = 'events';
 
@@ -54,9 +53,19 @@ export function eventsDirForDb(db) {
   return join(dirname(db.name), EVENTS_DIR_NAME);
 }
 
+function checkLooseCopy(path, packedText) {
+  try {
+    if (!readFileSync(path).equals(Buffer.from(packedText)))
+      throw new Error('loose copy differs from packed event');
+  } catch (error) {
+    // A concurrent pack may already have retired this exact copy.
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
 /**
  * Append one validated event to the log. Atomic: writes to a temp file then
- * renames into place. Throws (via validateEvent) before writing anything if the
+ * links into place. Throws (via validateEvent) before writing anything if the
  * event is malformed, so a bad event never reaches disk.
  *
  * @param {string} dir - the events directory (from eventsDir / eventsDirForDb)
@@ -74,26 +83,32 @@ export function appendEvent(dir, event, { durable = true } = {}) {
   // the ULID-validation suspenders so a future validator gap can't traverse.
   if (basename(event.id) !== event.id) fail_path(event.id);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const finalPath = join(dir, `${event.id}.json`);
-  const tmpPath = join(dir, `.${event.id}.json.tmp`);
+  const name = `${event.id}.json`;
+  const finalPath = join(dir, name);
   const root = resolve(dir) + sep;
-  if (!resolve(finalPath).startsWith(root) || !resolve(tmpPath).startsWith(root)) fail_path(event.id);
-  if (existsSync(finalPath)) {
-    const existing = JSON.parse(readFileSync(finalPath, 'utf8'));
-    validateEvent(existing);
+  if (!resolve(finalPath).startsWith(root)) fail_path(event.id);
+  const lookup = () => withEventPack(dir, packed => {
+    const copy = packed?.get(event.id);
+    const loose = existsSync(finalPath);
+    if (copy == null && !loose) return null;
+    if (copy != null && loose) checkLooseCopy(finalPath, copy);
+    const existing = validateEvent(JSON.parse(copy ?? readFileSync(finalPath, 'utf8')));
     if (!isDeepStrictEqual(existing, event)) {
       throw new Error(`event id collision for ${event.id}: existing immutable event differs`);
     }
     return existing;
-  }
-  const fd = openSync(tmpPath, 'w', 0o600);
+  });
+  const existing = lookup();
+  if (existing) return existing;
   try {
-    writeFileSync(fd, JSON.stringify(event, null, 2));
-    if (durable) fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    publishEventFile(dir, name, JSON.stringify(event, null, 2), { durable });
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      const concurrent = lookup();
+      if (concurrent) return concurrent;
+    }
+    throw error;
   }
-  renameSync(tmpPath, finalPath);
   if (!durable) return event;
   // Persist the directory entry as well as the file contents. Some filesystems
   // reject fsync on directories; the file is still atomically visible there.
@@ -169,15 +184,6 @@ export function committedEvents(events) {
 }
 
 /**
- * Read every event in the log, validated and sorted into canonical order
- * (compareEvents). Missing dir → []. Skips temp files and non-JSON entries.
- *
- * @param {string} dir
- * @param {object} [opts]
- * @param {boolean} [opts.tolerant=false] - skip unreadable/invalid files
- *        instead of throwing (useful for diagnostics; replay should be strict).
- */
-/**
  * Is the log at `dir` authoritative — i.e. has it been fully initialized as the
  * source of truth? Signalled by the presence of a `workspace.init` event, which
  * a complete backfill (SCP-113) always writes first. This signal lives in the
@@ -188,35 +194,60 @@ export function committedEvents(events) {
  */
 export function logHasInit(dir) {
   if (!existsSync(dir)) return false;
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith('.json') || name.startsWith('.')) continue;
-    try {
-      if (JSON.parse(readFileSync(join(dir, name), 'utf8'))?.kind === 'workspace.init') return true;
-    } catch {
-      /* ignore unreadable file */
+  return withEventPack(dir, packed => {
+    if (packed) return true; // decode() requires a validated workspace.init.
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.json') || name.startsWith('.')) continue;
+      try {
+        if (JSON.parse(readFileSync(join(dir, name), 'utf8'))?.kind === 'workspace.init') return true;
+      } catch {
+        /* ignore unreadable loose file */
+      }
     }
-  }
-  return false;
+    return false;
+  });
 }
 
-export function readAllEvents(dir, { tolerant = false } = {}) {
-  if (!existsSync(dir)) return [];
-  const events = [];
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith('.json') || name.startsWith('.')) continue;
-    const full = join(dir, name);
-    try {
-      const evt = JSON.parse(readFileSync(full, 'utf8'));
-      validateEvent(evt);
-      events.push(evt);
-    } catch (err) {
-      // An event from a newer writer is valid data that this reader cannot
-      // interpret, not corruption. Never let tolerant mode silently omit it:
-      // doing so could project and then mutate an incomplete workspace.
-      if (err instanceof UnsupportedEventVersionError) throw err;
-      if (!tolerant) throw new Error(`Corrupt event file ${name}: ${err.message}`);
+// Replay and diagnostics must agree, even during the interval between
+// publishing a new representation and retiring byte-identical old copies.
+function scanEvents(dir, { tolerant = false, diagnose = false } = {}) {
+  return withEventPack(dir, packed => {
+    const events = packed ? Array.from(packed.values(), text => JSON.parse(text)) : [];
+    const issues = [];
+    const tempFiles = [];
+    let files = 0;
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith('.') && name.endsWith('.tmp')) tempFiles.push(name);
+      if (!name.endsWith('.json') || name.startsWith('.')) continue;
+      files++;
+      if (name === PACK || name === GUARD) continue;
+      const copy = packed?.get(name.slice(0, -5));
+      try {
+        if (copy != null) {
+          checkLooseCopy(join(dir, name), copy);
+          continue;
+        }
+        const event = validateEvent(JSON.parse(readFileSync(join(dir, name), 'utf8')));
+        if (packed?.has(event.id)) throw new Error('duplicate packed id under a different filename');
+        events.push(event);
+      } catch (error) {
+        if (diagnose) issues.push({ file: name, error });
+        else if (error instanceof UnsupportedEventVersionError) throw error;
+        else if (!tolerant || copy != null) throw new Error(`Corrupt event file ${name}: ${error.message}`);
+      }
     }
-  }
+    // Match the original filename scan order before transaction filtering
+    // and compareEvents(), including logs mixing legacy and HLC timestamps.
+    if (packed) events.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    return { events, files, tempFiles, issues, packedEvents: packed?.size ?? 0 };
+  });
+}
+
+/** Read committed events in canonical order. Never skip a broken baseline
+ * or a future event version, even for tolerant diagnostics. */
+export function readAllEvents(dir, options = {}) {
+  if (!existsSync(dir)) return [];
+  const { events } = scanEvents(dir, { tolerant: options.tolerant });
   return committedEvents(events).sort(compareEvents);
 }
 
@@ -236,31 +267,29 @@ export function inspectEventStore(dir) {
     ok: true,
   };
   if (!existsSync(dir)) return report;
-  const events = [];
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (name.startsWith('.') && name.endsWith('.tmp')) {
-      report.tempFiles.push(name);
-      continue;
-    }
-    if (!name.endsWith('.json') || !statSync(full).isFile()) continue;
-    report.files += 1;
-    try {
-      const event = JSON.parse(readFileSync(full, 'utf8'));
-      validateEvent(event);
-      events.push(event);
-      report.validFiles += 1;
-    } catch (error) {
-      const issue = { file: name, error: error.message };
-      if (error instanceof UnsupportedEventVersionError) {
-        report.incompatibleFiles.push({
-          ...issue,
-          version: error.version,
-          supportedVersions: error.supportedVersions,
-        });
-      } else {
-        report.corruptFiles.push(issue);
-      }
+  let scan;
+  try {
+    scan = scanEvents(dir, { diagnose: true });
+  } catch (error) {
+    // A damaged baseline invalidates the whole scan. Never project just the tail.
+    const files = readdirSync(dir).filter(name => name.endsWith('.json') && !name.startsWith('.')).length;
+    scan = { files, validFiles: 0, events: [], issues: [{ file: PACK, error }], tempFiles: [], packedEvents: 0 };
+  }
+  const { events, issues } = scan;
+  report.files = scan.files;
+  report.tempFiles = scan.tempFiles;
+  report.validFiles = scan.validFiles ?? (scan.files - issues.length);
+  report.packedEvents = scan.packedEvents;
+  for (const { file, error } of issues) {
+    const issue = { file, error: error.message };
+    if (error instanceof UnsupportedEventVersionError) {
+      report.incompatibleFiles.push({
+        ...issue,
+        version: error.version,
+        supportedVersions: error.supportedVersions,
+      });
+    } else {
+      report.corruptFiles.push(issue);
     }
   }
   const effective = committedEvents(events);

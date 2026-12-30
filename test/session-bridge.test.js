@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createTempScope } from './helpers.js';
 import { ensureEventLog } from '../src/backfill.js';
 import { eventsDir, readAllEvents } from '../src/event-store.js';
+import { replayInto } from '../src/replay.js';
 import { acknowledgeMessage, getAgent, getMessage, heartbeatAgent, registerAgent, sendMessage } from '../src/agent-mailbox.js';
 import { claimTicket } from '../src/agent-runtime.js';
 import { createTicket } from '../src/repo.js';
@@ -114,10 +115,102 @@ test('automatic lifecycle identity is random, stable on resume, renewable, and p
     });
     assert.equal(resumed.agentId, started.agentId);
     assert.equal(resumed.reused, true);
+    assert.equal(resumed.presence.lastSeenAt, now.toISOString());
+    assert.deepEqual(readAllEvents(eventsDir(scope.scopeDir)), before);
     assert.equal(listSessionBindings({ scopeDir: scope.scopeDir, env: home.env }).length, 1);
     assert.equal(automaticAgentId('claude', (size) => Buffer.alloc(size, 0xcd)), `claude:session:${'cd'.repeat(12)}`);
     runner.dbs.clear();
   } finally {
+    scope.cleanup();
+    home.cleanup();
+  }
+});
+
+test('repeated hooks and a restarted bridge renew locally without losing explicit changes', async () => {
+  const home = tempHome();
+  const scope = createTempScope();
+  let now = new Date('2026-08-28T10:00:00.000Z');
+  const options = { env: home.env, now: () => now };
+  const start = () => startSessionLifecycle({
+    ...options, db: scope.db, scopeDir: scope.scopeDir, provider: 'codex', sessionId: CODEX_SESSION,
+  });
+  const events = () => readAllEvents(eventsDir(scope.scopeDir));
+  const tick = async () => {
+    const runner = new SessionBridgeRunner(options);
+    try { await runner.tick(); } finally { await runner.stop(); }
+  };
+  try {
+    ensureEventLog(scope.db, scope.scopeDir);
+    const { agentId } = start();
+    const explicit = heartbeatAgent(scope.db, agentId, {
+      status: 'busy', ttl: '30s', capabilities: ['review'], metadata: { task: 'testing' }, now,
+    });
+    const before = events();
+    assert.deepEqual(before.filter(e => e.kind.startsWith('agent.')).map(e => e.kind),
+      ['agent.register', 'agent.heartbeat']);
+    now = new Date(now.getTime() + 10_000);
+    assert.deepEqual(start().presence, {
+      ...explicit, lastSeenAt: now.toISOString(), expiresAt: new Date(now.getTime() + 30_000).toISOString(),
+    });
+    now = new Date(now.getTime() + 16_000);
+    await tick();
+    assert.equal(getAgent(scope.db, agentId, { now }).lastSeenAt, now.toISOString());
+    replayInto(scope.db, events());
+    now = new Date(now.getTime() + 31_000);
+    assert.equal(getAgent(scope.db, agentId, { now }).stale, true);
+    await tick();
+    assert.deepEqual(getAgent(scope.db, agentId, { now }), {
+      ...explicit, lastSeenAt: now.toISOString(), expiresAt: new Date(now.getTime() + 30_000).toISOString(),
+    });
+    assert.deepEqual(events(), before);
+
+    // The host resuming an expired session is a durable lifecycle transition.
+    now = new Date(now.getTime() + 31_000);
+    assert.equal(start().presence.status, 'online');
+    assert.deepEqual(events().filter(e => e.kind === 'agent.heartbeat').map(e => e.payload.status),
+      ['busy', 'online']);
+    const expired = heartbeatAgent(scope.db, agentId, { ttl: '0s', now });
+    now = new Date(now.getTime() + 61_000);
+    await tick();
+    assert.deepEqual(getAgent(scope.db, agentId, { now }), expired);
+  } finally {
+    scope.cleanup();
+    home.cleanup();
+  }
+});
+
+test('an explicit expiry change or sign-out wins a race with a local bridge refresh', async () => {
+  const home = tempHome();
+  const scope = createTempScope();
+  const start = new Date('2026-08-28T10:00:00.000Z');
+  const now = new Date(start.getTime() + 61_000);
+  const runner = new SessionBridgeRunner({ env: home.env, now: () => now });
+  try {
+    ensureEventLog(scope.db, scope.scopeDir);
+    const { agentId } = startSessionLifecycle({
+      db: scope.db, scopeDir: scope.scopeDir, provider: 'codex', sessionId: CODEX_SESSION,
+      env: home.env, now: () => start,
+    });
+    const reader = runner.workspaceDb(scope.scopeDir);
+    const prepare = reader.prepare.bind(reader);
+    for (const status of ['online', 'offline']) {
+      // Commit on a second real SQLite handle after the bridge read, before its UPDATE.
+      let written;
+      reader.prepare = (sql) => {
+        if (sql.includes('UPDATE agent_registry')) {
+          written = heartbeatAgent(scope.db, agentId, { status, now: start, ttl: '10m' });
+        }
+        return prepare(sql);
+      };
+      await runner.tick();
+      assert.ok(written);
+      assert.deepEqual(getAgent(scope.db, agentId, { now }), written);
+    }
+    const events = readAllEvents(eventsDir(scope.scopeDir));
+    assert.deepEqual(events.filter(e => e.kind === 'agent.heartbeat').map(e => e.payload.status),
+      ['online', 'offline']);
+  } finally {
+    await runner.stop();
     scope.cleanup();
     home.cleanup();
   }
@@ -196,6 +289,8 @@ test('session end marks the automatic agent offline, releases work, and unbinds 
     assert.equal(resumed.agentId, started.agentId, 'resume reuses the private identity after end unbound it');
     assert.equal(resumed.reused, true);
     assert.equal(getAgent(scope.db, started.agentId, { now: new Date(now.getTime() + 2_000) }).status, 'online');
+    assert.deepEqual(readAllEvents(eventsDir(scope.scopeDir))
+      .filter(e => e.kind === 'agent.heartbeat').map(e => e.payload.status), ['offline', 'online']);
   } finally {
     scope.cleanup();
     home.cleanup();

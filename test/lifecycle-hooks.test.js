@@ -88,7 +88,7 @@ test('lifecycle CLI registers, reuses, and ends a private session identity', () 
     });
     result = run(['bridge', 'lifecycle', '--provider', 'codex'], payload('SessionStart', 'startup'));
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    const started = JSON.parse(result.stdout).data;
+    const { data: started, meta: startedMeta } = JSON.parse(result.stdout);
     assert.match(started.agentId, /^codex:session:[0-9a-f]{24}$/);
     assert.equal(started.reused, false);
     assert.equal(started.runnerStarted, false);
@@ -96,13 +96,16 @@ test('lifecycle CLI registers, reuses, and ends a private session identity', () 
 
     result = run(['bridge', 'lifecycle', '--provider', 'codex'], payload('SessionStart', 'compact'));
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    const resumed = JSON.parse(result.stdout).data;
+    const { data: resumed, meta: resumedMeta } = JSON.parse(result.stdout);
     assert.equal(resumed.agentId, started.agentId);
     assert.equal(resumed.reused, true);
+    assert.ok(startedMeta.revision);
+    assert.equal(resumedMeta.revision, startedMeta.revision);
 
     result = run(['bridge', 'lifecycle', '--provider', 'codex'], payload('SessionEnd'));
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    const ended = JSON.parse(result.stdout).data;
+    const { data: ended, meta: endedMeta } = JSON.parse(result.stdout);
+    assert.notEqual(endedMeta.revision, startedMeta.revision);
     assert.equal(ended.agentId, started.agentId);
     assert.equal(ended.handled, true);
     assert.equal(ended.unbound, true);
